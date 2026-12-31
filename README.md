@@ -1,5 +1,9 @@
 # multiaddr
 
+<!-- blood-libs:install:start -->
+> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/multiaddr@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
+<!-- blood-libs:install:end -->
+
 A pure **Blood (`v0.0.26`)** implementation of self-describing IPFS / libp2p **Multiaddresses**, targeting exact protocol code, human-readable text, and canonical unsigned-varint binary wire parity with Rust [`multiaddr 0.19.1`](https://github.com/multiformats/rust-multiaddr).
 
 - **100% pure Blood:** `caps: []`, `0 unsafe`, `0 extern service`, `0` external dependencies (`std` only)
@@ -77,6 +81,27 @@ blood check
 blood test --engine vm
 blood lint
 ```
+
+<!-- blood-libs:benchmarks:start -->
+## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)
+
+Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `multiaddr` 0.19.1 using identical fixtures, identical FNV-1a 64-bit output checksums (`5233666145465535564`), ABBA interleaving, and `5×` liveness gates. Full harness and all 330 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).
+
+**Workload:** Workload `330-multiaddr` — IPFS / libp2p Multiaddress Text ↔ Binary Wire Codec, Strict Validation, Protocol Iteration, Encapsulation & Suffix Matching (`multiaddr`)
+
+| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |
+|---|---:|---:|---|
+| **Native x86_64 speed** (median, 15 ABBA) | 0.835 ms/call | 2.208 ms/call | **Blood 2.64× faster** |
+| **Native Peak RSS** (`/usr/bin/time -v`) | 1916 KiB | 2240 KiB | -14% |
+| **Native ELF binary** (stripped release) | 258.7 KiB | 459.1 KiB | -44% |
+| **Release build time** (cold) | 2.1s | 8.7s | 4.1× faster Blood build |
+| **WASM32 speed** (Node V8, 0 host imports) | 1.300 ms/call | 3.350 ms/call | **Blood 2.58× faster** |
+| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 134.2 KiB / **38.0 KiB** | 261.3 KiB / 71.7 KiB | -47% gzip |
+| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 67.6 KiB / **27.9 KiB** | 192.8 KiB / 62.5 KiB | -55% gzip |
+| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0` (0.73s) | — | 0 failed, 0 refused |
+
+> **Honest note:** **Blood is 2.64× faster natively** (`0.835 ms` vs `2.208 ms`) and **Blood is 2.58× faster in WASM32** (-55% `Oz` gz), with `0 unsafe`, `caps: []`, -44% native ELF, and -14% Peak RSS.
+<!-- blood-libs:benchmarks:end -->
 
 ## License & Credits
 
