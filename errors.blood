@@ -1,0 +1,127 @@
+/// Protocol multicodec constants and error types matching `multiaddr 0.19.1`
+/// (`multiformats/rust-multiaddr`, MIT).
+namespace multiaddr
+
+// ---------------------------------------------------------------------------
+// Standard Multicodec Protocol Codes (u32)
+// Exact values from `multiaddr 0.19.1/src/protocol.rs`.
+// ---------------------------------------------------------------------------
+
+pub const CODE_IP4: u32 = 4u32
+pub const CODE_TCP: u32 = 6u32
+pub const CODE_DCCP: u32 = 33u32
+pub const CODE_IP6: u32 = 41u32
+pub const CODE_IP6ZONE: u32 = 42u32
+pub const CODE_IPCIDR: u32 = 43u32
+pub const CODE_DNS: u32 = 53u32
+pub const CODE_DNS4: u32 = 54u32
+pub const CODE_DNS6: u32 = 55u32
+pub const CODE_DNSADDR: u32 = 56u32
+pub const CODE_SCTP: u32 = 132u32
+pub const CODE_UDP: u32 = 273u32
+pub const CODE_P2P_WEBRTC_STAR: u32 = 275u32
+pub const CODE_P2P_WEBRTC_DIRECT: u32 = 276u32
+pub const CODE_P2P_STARDUST: u32 = 277u32
+pub const CODE_WEBRTC_DIRECT: u32 = 280u32
+pub const CODE_WEBRTC: u32 = 281u32
+pub const CODE_P2P_CIRCUIT: u32 = 290u32
+pub const CODE_UDT: u32 = 301u32
+pub const CODE_UTP: u32 = 302u32
+pub const CODE_UNIX: u32 = 400u32
+pub const CODE_P2P: u32 = 421u32
+pub const CODE_HTTPS: u32 = 443u32
+pub const CODE_ONION: u32 = 444u32
+pub const CODE_ONION3: u32 = 445u32
+pub const CODE_GARLIC64: u32 = 446u32
+pub const CODE_GARLIC32: u32 = 447u32
+pub const CODE_TLS: u32 = 448u32
+pub const CODE_SNI: u32 = 449u32
+pub const CODE_NOISE: u32 = 454u32
+pub const CODE_QUIC: u32 = 460u32
+pub const CODE_QUIC_V1: u32 = 461u32
+pub const CODE_WEBTRANSPORT: u32 = 465u32
+pub const CODE_CERTHASH: u32 = 466u32
+pub const CODE_WS: u32 = 477u32
+pub const CODE_WSS: u32 = 478u32
+pub const CODE_P2P_WEBSOCKET_STAR: u32 = 479u32
+pub const CODE_HTTP: u32 = 480u32
+pub const CODE_HTTP_PATH: u32 = 481u32
+pub const CODE_MEMORY: u32 = 777u32
+pub const CODE_WS_WITH_PATH: u32 = 4770u32
+pub const CODE_WSS_WITH_PATH: u32 = 4780u32
+
+/// Multihash code for Identity (`0x00`).
+pub const MULTIHASH_CODE_IDENTITY: u64 = 0x00u64
+
+/// Multihash code for SHA2-256 (`0x12`).
+pub const MULTIHASH_CODE_SHA2_256: u64 = 0x12u64
+
+/// Maximum digest length supported by `Multihash` (64 bytes, matching `multihash::Multihash<64>`).
+pub const MULTIHASH_MAX_DIGEST: u64 = 64u64
+
+// ---------------------------------------------------------------------------
+// Error Types
+// ---------------------------------------------------------------------------
+
+/// Unsigned-varint decoding error (matching `unsigned_varint::decode::Error`).
+@derive(Copy, std.Eq, std.Show)
+pub enum VarintError {
+    /// Not enough input bytes before terminating byte.
+    Insufficient,
+    /// Decoded value exceeds the target bit width (`u32` = 32 bits, `u64` = 63 bits).
+    Overflow,
+    /// Varint encoding is non-minimal (has trailing zero continuation byte).
+    NotMinimal,
+}
+
+/// Multiaddr parsing, binary decoding, and codec error (matching `multiaddr::Error`).
+@derive(std.Eq, std.Show)
+pub enum Error {
+    /// Input buffer has fewer bytes than declared by a protocol's fixed or varint length.
+    DataLessThanLen,
+    /// Input string does not start with `/` or violates multiaddr syntax.
+    InvalidMultiaddr,
+    /// Missing or malformed protocol argument string.
+    InvalidProtocolString,
+    /// Failed to decode a canonical unsigned varint.
+    InvalidUvar(VarintError),
+    /// Unknown binary protocol multicodec identifier.
+    UnknownProtocolId(u32),
+    /// Unknown human-readable protocol name.
+    UnknownProtocolString(str),
+    /// Invalid IPv4 address string.
+    InvalidIp4,
+    /// Invalid IPv6 address string.
+    InvalidIp6,
+    /// Invalid numeric argument (port, CIDR prefix, or memory port).
+    InvalidInt,
+    /// Invalid UTF-8 payload.
+    InvalidUtf8,
+    /// Invalid Base32 encoding.
+    InvalidBase32,
+    /// Invalid Base58 encoding.
+    InvalidBase58,
+    /// Invalid Base64 encoding.
+    InvalidBase64,
+    /// Invalid Multibase prefix or payload.
+    InvalidMultibase,
+    /// Invalid Multihash binary encoding or digest size > 64.
+    InvalidMultihash,
+    /// Invalid libp2p PeerId multihash.
+    InvalidPeerId,
+    /// Invalid Onion or Onion3 address or port (port must be non-zero).
+    InvalidOnion,
+    /// Invalid Garlic64 or Garlic32 address length or encoding.
+    InvalidGarlic,
+}
+
+/// Error returned by `from_url` and `from_url_lossy` (matching `multiaddr::FromUrlErr`).
+@derive(Copy, std.Eq, std.Show)
+pub enum FromUrlErr {
+    /// Failed to parse the URL syntax.
+    BadUrl,
+    /// The URL scheme is not supported (`ws`, `wss`, `http`, `https`, `unix`).
+    UnsupportedScheme,
+    /// Some information in the URL would be lost (never returned by `from_url_lossy`).
+    InformationLoss,
+}

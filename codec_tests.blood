@@ -1,0 +1,253 @@
+/// Unit tests for low-level codecs: unsigned varint, IPv4, IPv6 (RFC 5952 + Rust std),
+/// Base32, Base64, Base58BTC, Multibase (all 23 bases), percent-encoding, Multihash, and PeerId.
+namespace multiaddr
+
+priv fn hex_to_vec(hex: str) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(hex.len() / 2u64)
+    let _ = b.push_hex_decoded(hex) ?? 0u64
+    b.into_vec()
+}
+
+priv fn bytes_to_hex_upper(src: [u8]) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(src.len() * 2u64)
+    let i: u64 = 0u64
+    while i < src.len() {
+        let v: u8 = src[i]
+        b.push_byte(std.enc.hex_digit_upper((v >> 4u8).to_u64()))
+        b.push_byte(std.enc.hex_digit_upper((v & 0x0Fu8).to_u64()))
+        i += 1u64
+    }
+    b.into_str() ?? ""
+}
+
+test "varint_u32_and_u64_canonical_and_malformed" {
+    let cases_u32: [u32; 12] = [0u32, 1u32, 4u32, 6u32, 41u32, 127u32, 128u32, 273u32, 421u32, 777u32, 4770u32, 4_294_967_295u32]
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        buf.clear()
+        varint_encode_u32_into(cases_u32[i], mut buf)
+        let (v, used) = varint_decode_u32(buf.view_of())?
+        assert v == cases_u32[i]
+        assert used == buf.len()
+        let (v64, used64) = varint_decode_u64(buf.view_of())?
+        assert v64 == cases_u32[i].to_u64()
+        assert used64 == buf.len()
+        i += 1u64
+    }
+
+    // Specific known multicodec wire bytes
+    buf.clear()
+    varint_encode_u32_into(CODE_UDP, mut buf)
+    assert bytes_to_hex_upper(buf.view_of()) == "9102"
+    buf.clear()
+    varint_encode_u32_into(CODE_P2P, mut buf)
+    assert bytes_to_hex_upper(buf.view_of()) == "A503"
+    buf.clear()
+    varint_encode_u32_into(CODE_MEMORY, mut buf)
+    assert bytes_to_hex_upper(buf.view_of()) == "8906"
+    buf.clear()
+    varint_encode_u32_into(CODE_WS_WITH_PATH, mut buf)
+    assert bytes_to_hex_upper(buf.view_of()) == "A225"
+
+    // Max 63-bit u64 (9 bytes)
+    let max63: u64 = 0x7FFF_FFFF_FFFF_FFFFu64
+    buf.clear()
+    varint_encode_u64_into(max63, mut buf)
+    assert buf.len() == 9u64
+    let (d63, u63) = varint_decode_u64(buf.view_of())?
+    assert d63 == max63 && u63 == 9u64
+
+    // Reject empty / truncated / non-minimal / overflow
+    assert (try varint_decode_u32([])) == .Err(.Insufficient)
+    assert (try varint_decode_u32([0x80u8])) == .Err(.Insufficient)
+    assert (try varint_decode_u32([0x80u8, 0x00u8])) == .Err(.NotMinimal)
+    assert (try varint_decode_u32([0x84u8, 0x00u8])) == .Err(.NotMinimal)
+    assert (try varint_decode_u32([0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x10u8])) == .Err(.Overflow)
+    assert (try varint_decode_u32([0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x01u8])) == .Err(.Overflow)
+    assert (try varint_decode_u64([0x80u8, 0x00u8])) == .Err(.NotMinimal)
+    assert (try varint_decode_u64([0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0x80u8, 0x01u8])) == .Err(.Overflow)
+}
+
+test "ipv4_strict_parse_and_format" {
+    let a: Ipv4Addr = Ipv4Addr.parse("127.0.0.1")?
+    assert a == IPV4_LOCALHOST
+    assert a.to_string() == "127.0.0.1"
+
+    let b: Ipv4Addr = Ipv4Addr.parse("0.0.0.0")?
+    assert b == IPV4_UNSPECIFIED
+    assert b.to_string() == "0.0.0.0"
+
+    let c: Ipv4Addr = Ipv4Addr.parse("255.100.10.1")?
+    assert c.octets[0u64] == 255u8 && c.octets[1u64] == 100u8 && c.octets[2u64] == 10u8 && c.octets[3u64] == 1u8
+    assert c.to_string() == "255.100.10.1"
+
+    // Strict rejection cases matching Rust `std::net::Ipv4Addr::from_str`
+    let bad: [str; 12] = [
+        "", "1.2.3", "1.2.3.4.5", "256.0.0.1", "01.2.3.4", "00.0.0.0",
+        "1.2.3.04", "+1.2.3.4", "-1.2.3.4", "1.2.3.", ".1.2.3", "1.2.3.4 ",
+    ]
+    let i: u64 = 0u64
+    while i < 12u64 {
+        assert (try Ipv4Addr.parse(bad[i])).is_err()
+        i += 1u64
+    }
+}
+
+test "ipv6_parse_and_rfc5952_rust_format" {
+    // Special cases: ::, ::1, IPv4-compatible, IPv4-mapped
+    assert Ipv6Addr.parse("::")?.to_string() == "::"
+    assert Ipv6Addr.parse("0:0:0:0:0:0:0:0")?.to_string() == "::"
+    assert Ipv6Addr.parse("::1")?.to_string() == "::1"
+    assert Ipv6Addr.parse("0000:0000:0000:0000:0000:0000:0000:0001")?.to_string() == "::1"
+    assert Ipv6Addr.parse("::0.0.0.2")?.to_string() == "::0.0.0.2"
+    assert Ipv6Addr.parse("0:0:0:0:0:0:0:2")?.to_string() == "::0.0.0.2"
+    assert Ipv6Addr.parse("::192.0.2.1")?.to_string() == "::192.0.2.1"
+    assert Ipv6Addr.parse("::ffff:127.0.0.1")?.to_string() == "::ffff:127.0.0.1"
+    assert Ipv6Addr.parse("0:0:0:0:0:FFFF:c000:0280")?.to_string() == "::ffff:192.0.2.128"
+
+    // RFC 5952 compression rules
+    assert Ipv6Addr.parse("2001:0db8:0000:0000:0000:0000:0000:0001")?.to_string() == "2001:db8::1"
+    // Single 0 segment must NOT be compressed
+    assert Ipv6Addr.parse("2001:db8:0:1:1:1:1:1")?.to_string() == "2001:db8:0:1:1:1:1:1"
+    // Longest run wins
+    assert Ipv6Addr.parse("2001:0:0:1:0:0:0:1")?.to_string() == "2001:0:0:1::1"
+    // Equal-length tie: leftmost wins
+    assert Ipv6Addr.parse("2001:0:0:1:0:0:2:1")?.to_string() == "2001::1:0:0:2:1"
+    // Trailing and leading zero runs
+    assert Ipv6Addr.parse("fe80::")?.to_string() == "fe80::"
+    assert Ipv6Addr.parse("::1:2:3:4:5:6")?.to_string() == "::1:2:3:4:5:6"
+    // Embedded IPv4 after non-zero prefix
+    assert Ipv6Addr.parse("2001:db8::192.0.2.1")?.to_string() == "2001:db8::c000:201"
+    assert Ipv6Addr.parse("2001:8a0:7ac5:4201:3ac9:86ff:fe31:7095")?.to_string() == "2001:8a0:7ac5:4201:3ac9:86ff:fe31:7095"
+
+    // Reject malformed IPv6
+    let bad: [str; 13] = [
+        "", ":", ":::", ":1", "1:", "1::2::3", "1:2:3:4:5:6:7",
+        "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7::8", "1:2:3:4:5:6::127.0.0.1",
+        "12345::1", "fe80::1%eth0", "[::1]",
+    ]
+    let i: u64 = 0u64
+    while i < 13u64 {
+        assert (try Ipv6Addr.parse(bad[i])).is_err()
+        i += 1u64
+    }
+}
+
+test "base58btc_known_peer_ids_and_edge_cases" {
+    let dst: [u8; 80] = [0u8; 80]
+    let n1: u64 = base58btc_decode_buf("QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC", mut dst)?
+    assert bytes_to_hex_upper(dst[0u64..n1]) == "1220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B"
+
+    let enc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    base58btc_encode_into(dst[0u64..n1], mut enc)
+    assert (enc.to_str()?) == "QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+
+    // Ed25519 inline identity PeerId (starts with 0x00 -> leading '1' in Base58!)
+    let ed_str: str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
+    let n2: u64 = base58btc_decode_buf(ed_str, mut dst)?
+    assert n2 == 38u64 && dst[0u64] == 0x00u8 && dst[1u64] == 0x24u8 && dst[2u64] == 0x08u8 && dst[3u64] == 0x01u8
+    enc.clear()
+    base58btc_encode_into(dst[0u64..n2], mut enc)
+    assert (enc.to_str()?) == ed_str
+
+    // Leading zeros & empty
+    let z0: u64 = base58btc_decode_buf("", mut dst)?
+    assert z0 == 0u64
+    let z3: u64 = base58btc_decode_buf("111", mut dst)?
+    assert z3 == 3u64 && dst[0u64] == 0u8 && dst[1u64] == 0u8 && dst[2u64] == 0u8
+    enc.clear()
+    base58btc_encode_into([0u8, 0u8, 0u8], mut enc)
+    assert (enc.to_str()?) == "111"
+
+    // Invalid alphabet chars rejected ('0', 'O', 'I', 'l')
+    assert (try base58btc_decode_buf("0abc", mut dst)).is_err()
+    assert (try base58btc_decode_buf("Oabc", mut dst)).is_err()
+    assert (try base58btc_decode_buf("Iabc", mut dst)).is_err()
+    assert (try base58btc_decode_buf("labc", mut dst)).is_err()
+}
+
+test "multibase_all_23_bases_roundtrip_and_strict_checks" {
+    let sample: Vec<u8> = hex_to_vec("1220C3AB8FF13720E8AD9047DD39466B3C8974E592C2FA383D4A3960714CAEF0C4F2")
+    let bases: [Multibase; 23] = [
+        .Identity, .Base2, .Base8, .Base10, .Base16Lower, .Base16Upper,
+        .Base32Lower, .Base32Upper, .Base32PadLower, .Base32PadUpper,
+        .Base32HexLower, .Base32HexUpper, .Base32HexPadLower, .Base32HexPadUpper,
+        .Base32Z, .Base36Lower, .Base36Upper, .Base58Flickr, .Base58Btc,
+        .Base64, .Base64Pad, .Base64Url, .Base64UrlPad,
+    ]
+    let enc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+    let dec: [u8; 80] = [0u8; 80]
+    let i: u64 = 0u64
+    while i < 23u64 {
+        enc.clear()
+        multibase_encode_into(bases[i], sample.view_of(), mut enc)
+        let (detected, dlen) = multibase_decode_buf(enc.view_of(), mut dec)?
+        assert detected == bases[i]
+        assert std.bytes.eq(dec[0u64..dlen], sample.view_of())
+        i += 1u64
+    }
+
+    // Exact Certhash vector from upstream `tests/lib.rs`
+    let (b_ch, n_ch) = multibase_decode_buf("uEiDDq4_xNyDorZBH3TlGazyJdOWSwvo4PUo5YHFMrvDE8g", mut dec)?
+    assert b_ch == .Base64Url
+    assert std.bytes.eq(dec[0u64..n_ch], sample.view_of())
+
+    // Strict Base32/Base64 rejection (invalid length mod 8 / mod 4, non-zero trailing bits)
+    assert (try multibase_decode_buf("", mut dec)).is_err()
+    assert (try multibase_decode_buf("?abc", mut dec)).is_err()
+    assert (try multibase_decode_buf("b2uaraocy6yrdblb4sfptaddgimjmmp", mut dec)).is_err()
+    assert (try multibase_decode_buf("uA", mut dec)).is_err()
+    assert (try multibase_decode_buf("uAB", mut dec)).is_err() // non-zero trailing 4 bits ('B'=1)
+    assert (try multibase_decode_buf("bAB", mut dec)).is_err() // non-zero trailing 2 bits ('B'=1)
+}
+
+test "percent_encoding_path_segment_parity" {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    percent_encode_path_segment_into("api/v0/login", mut out)
+    assert (out.to_str()?) == "api%2Fv0%2Flogin"
+
+    out.clear()
+    percent_encode_path_segment_into("a%20space", mut out)
+    assert (out.to_str()?) == "a%2520space"
+
+    out.clear()
+    percent_encode_path_segment_into("a b?c#d<e>f`g{h}i\"j", mut out)
+    assert (out.to_str()?) == "a%20b%3Fc%23d%3Ce%3Ef%60g%7Bh%7Di%22j"
+
+    // Stray `%` stays verbatim when not followed by two hex digits
+    let dec: [u8; 64] = [0u8; 64]
+    let n: u64 = percent_decode_utf8_buf("100%ok%2fend%", mut dec)?
+    assert std.bytes.eq(dec[0u64..n], b"100%ok/end%")
+
+    // Invalid UTF-8 after percent-decoding must fail
+    assert (try percent_decode_utf8_buf("%FF%FE", mut dec)).is_err()
+}
+
+test "multihash_and_peer_id_strict_validation" {
+    let p_sha: PeerId = PeerId.from_str("QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+    assert p_sha.multihash.code == MULTIHASH_CODE_SHA2_256
+    assert p_sha.multihash.size == 32u8
+    assert p_sha.to_base58() == "QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+
+    let p_ed: PeerId = PeerId.from_str("12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA")?
+    assert p_ed.multihash.code == MULTIHASH_CODE_IDENTITY
+    assert p_ed.multihash.size == 36u8
+    assert p_ed.to_base58() == "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
+
+    // SHA2-512 (64-byte digest) valid in Multihash<64>, rejected as PeerId
+    let d64: [u8; 64] = [0xABu8; 64]
+    let mh64: Multihash = Multihash.wrap(0x13u64, d64)?
+    let mh64_bytes: Vec<u8> = mh64.to_bytes()
+    assert Multihash.from_bytes(mh64_bytes.view_of())? == mh64
+    assert (try PeerId.from_bytes(mh64_bytes.view_of())).is_err()
+
+    // Digest > 64 bytes rejected
+    let d65: [u8; 65] = [0u8; 65]
+    assert (try Multihash.wrap(0x00u64, d65)).is_err()
+    // Length mismatch & trailing byte rejected
+    assert (try Multihash.from_bytes([0x12u8, 0x04u8, 1u8, 2u8, 3u8])).is_err()
+    assert (try Multihash.from_bytes([0x12u8, 0x02u8, 1u8, 2u8, 3u8])).is_err()
+    // Non-minimal varint in Multihash rejected
+    assert (try Multihash.from_bytes([0x92u8, 0x00u8, 0x01u8, 0xFFu8])).is_err()
+}

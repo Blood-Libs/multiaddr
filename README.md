@@ -1,0 +1,84 @@
+# multiaddr
+
+A pure **Blood (`v0.0.26`)** implementation of self-describing IPFS / libp2p **Multiaddresses**, targeting exact protocol code, human-readable text, and canonical unsigned-varint binary wire parity with Rust [`multiaddr 0.19.1`](https://github.com/multiformats/rust-multiaddr).
+
+- **100% pure Blood:** `caps: []`, `0 unsafe`, `0 extern service`, `0` external dependencies (`std` only)
+- **Freestanding `wasm32-unknown-unknown` ready:** zero host imports, zero syscalls, zero ambient I/O
+- **Self-contained codecs:** canonical unsigned-varint, strict IPv4 & RFC 5952 IPv6, RFC 4648 Base32/Base64, chunked `u32`-limb Base58BTC/Flickr, all 23 Multibase encodings, `Multihash<64>`, libp2p `PeerId`, and `PATH_SEGMENT_ENCODE_SET` percent-encoding
+- **Zero-allocation hot paths** proven with `@budget(max_heap_allocs: 0)`: `validate_bytes`, `ProtocolIter`, `ProtoStackIter`, `parse_str_into`, `format_bytes_into`, `format_valid_bytes_into`, `ends_with`, `starts_with`, and `ip_addr`
+
+## Quick Start
+
+```blood
+namespace demo
+
+pub fn example() fails { multiaddr.Error } {
+    // Parse from human-readable text into canonical binary wire representation
+    let addr: multiaddr.Multiaddr = multiaddr.Multiaddr.from_str(
+        "/ip4/127.0.0.1/udp/4001/quic-v1/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+    )?
+
+    // Zero-copy iteration over protocols directly from the wire bytes (0 heap allocs)
+    let it: multiaddr.ProtocolIter = addr.iter()
+    while it.next() is .Some(proto) {
+        let _tag: str = proto.tag()
+        let _code: u32 = proto.code()
+    }
+
+    // Encapsulation (`push` / `with` / `with_p2p`) and decapsulation (`pop`)
+    let base: multiaddr.Multiaddr = multiaddr.Multiaddr.from_ip4(multiaddr.IPV4_LOCALHOST)
+        .with(.Tcp(4001u16))
+        .with(.Tls)
+        .with(.Ws("/"))
+    assert base.to_string() == "/ip4/127.0.0.1/tcp/4001/tls/ws"
+
+    // Replace a component at an index
+    let updated: multiaddr.Multiaddr = base.replace(0u64, { p => match p {
+        .Ip4(_) | .Ip6(_) => .Some(.Ip6(multiaddr.IPV6_LOCALHOST)),
+        _ => .None,
+    } }) ?? multiaddr.Multiaddr.empty()
+    assert updated.to_string() == "/ip6/::1/tcp/4001/tls/ws"
+
+    // Reusable-buffer zero-allocation parsing & formatting (`@budget(max_heap_allocs: 0)`)
+    let wire_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    let text_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    multiaddr.parse_str_into("/dns4/node.libp2p.io/tcp/443/wss", mut wire_buf)?
+    multiaddr.validate_bytes(wire_buf.view_of())?
+    multiaddr.format_bytes_into(wire_buf.view_of(), mut text_buf)?
+    assert (text_buf.to_str() ?? "") == "/dns4/node.libp2p.io/tcp/443/wss"
+}
+```
+
+## Parity Coverage vs. `multiaddr 0.19.1`
+
+| Area | Coverage | Notes |
+|---|---|---|
+| All 40 `Protocol` variants / 42 multicodec IDs | Full | Exact codes (`ip4` 4, `tcp` 6, `dccp` 33, `ip6` 41, `ip6zone` 42, `ipcidr` 43, `dns`/`dns4`/`dns6`/`dnsaddr` 53–56, `sctp` 132, `udp` 273, `p2p-webrtc-star`/`direct`/`stardust` 275–277, `webrtc-direct`/`webrtc` 280–281, `p2p-circuit` 290, `udt`/`utp` 301–302, `unix` 400, `p2p`/`ipfs` 421, `https` 443, `onion`/`onion3` 444–445, `garlic64`/`garlic32` 446–447, `tls` 448, `sni` 449, `noise` 454, `quic`/`quic-v1` 460–461, `webtransport` 465, `certhash` 466, `ws`/`wss` 477–478, `p2p-websocket-star` 479, `http`/`http-path` 480–481, `memory` 777, `x-parity-ws`/`wss` 4770/4780) |
+| `/ipfs/...` deprecated alias | Full | Parses identically to `/p2p/...` (code 421) and formats canonically as `/p2p/...` |
+| Binary wire codec & strict validation | Full | Canonical minimal LEB128 varints (`u32` ≤ 5B, `u64` ≤ 9B/63b), exact payload sizes, UTF-8, `Multihash<64>`, `PeerId`, no trailing garbage |
+| IPv4 & IPv6 parsing & formatting | Full | Strict IPv4 (no leading zeros), RFC 4291 IPv6 + embedded IPv4, Rust `std::net` / RFC 5952 formatting (`::`, `::1`, `::a.b.c.d`, `::ffff:a.b.c.d`) |
+| `PeerId` & `Certhash` | Full | Base58BTC SHA2-256 (`Qm...`) & Ed25519 Identity (`12D3KooW...`) PeerIds; full 23-base Multibase decoding for `/certhash`, canonical Base64Url (`u...`) formatting |
+| `Onion` / `Onion3` / `Garlic64` / `Garlic32` | Full | Case-insensitive Base32 + non-zero port for Onion/Onion3; I2P `-`/`~` Base64 (516..=616 chars) for Garlic64; lowercase Base32 (`len == 52 \|\| len >= 55`) for Garlic32 |
+| `HttpPath` / `x-parity-ws` / `x-parity-wss` | Full | Exact `PATH_SEGMENT_ENCODE_SET` percent-encoding, case-insensitive `%HH` UTF-8 decoding, root `"/"` collapsing to `CODE_WS`/`CODE_WSS` |
+| `Multiaddr` API | Full | `from_str`, `from_str_into`, `from_bytes`, `from_vec`, `as_bytes`, `to_vec`, `to_string`, `to_string_into`, `iter`, `protocol_stack`, `push`, `pop`, `pop_code`, `with`, `with_p2p`, `replace`, `ends_with`, `starts_with`, `ip_addr`, `len`, `len_protocols`, `is_empty`, `Eq`, `Ord`, `Hash`, `Show`, `Default` |
+| `from_url` & `from_url_lossy` | Full | `ws`, `wss`, `http`, `https`, `unix` with IPv4, bracketed IPv6, DNS, default ports, WebSocket paths, and information-loss checks |
+| Serde / `multiaddr!` macro | N/A | Blood uses explicit `Multiaddr.from_str` / `Multiaddr.from_bytes` / builder methods (`with`) |
+
+## Known Limitations
+
+- `Multihash` supports digest sizes up to 64 bytes (matching upstream `multihash::Multihash<64>`).
+- `Multibase` supports all 23 standard ASCII-prefix bases of `multibase 0.9.1`; `Base256Emoji` (non-ASCII UTF-8 emoji prefix) is omitted.
+- `from_url` parses standard ASCII RFC 3986 / WHATWG URLs for `ws`, `wss`, `http`, `https`, and `unix` without Punycode/IDNA Unicode domain conversion.
+
+## Verification
+
+```sh
+blood check
+blood test --engine vm
+blood lint
+```
+
+## License & Credits
+
+Licensed under the [MIT License](LICENSE).
+Independent pure Blood port inspired by [`multiformats/rust-multiaddr`](https://github.com/multiformats/rust-multiaddr) (`multiaddr 0.19.1`, MIT License). See [NOTICE.md](NOTICE.md) for full upstream attribution.

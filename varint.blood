@@ -1,0 +1,186 @@
+/// Canonical unsigned LEB128 varint codec matching `unsigned-varint 0.8.0`
+/// (multiformats unsigned-varint specification: minimal encodings, 32-bit for `u32`,
+/// 63-bit / max 9 bytes for `u64`). Zero heap allocations on all hot paths.
+namespace multiaddr
+
+/// Decodes a canonical `u32` unsigned varint from `input[at..]`, returning `(value, next_offset)`.
+/// Rejects truncated, overflowing (> 32 bits / > 5 bytes), and non-minimal encodings.
+@inline
+pub fn varint_decode_u32_at(input: [u8], at: u64) -> (u32, u64) fails { VarintError } {
+    let n: u64 = input.len()
+    if at >= n {
+        fail .Insufficient
+    }
+    let b0: u8 = input[at]
+    if b0 < 0x80u8 {
+        return (b0.to_u32(), at + 1u64)
+    }
+    // Fast path for 2-byte varints (covers all multiaddr protocol IDs 128..16383).
+    if at + 1u64 < n {
+        let b1: u8 = input[at + 1u64]
+        if b1 < 0x80u8 {
+            if b1 == 0u8 {
+                fail .NotMinimal
+            }
+            let v: u32 = (b0 & 0x7Fu8).to_u32() | (b1.to_u32() << 7u32)
+            return (v, at + 2u64)
+        }
+    }
+    varint_decode_u32_slow(input, at)?
+}
+
+priv fn varint_decode_u32_slow(input: [u8], at: u64) -> (u32, u64) fails { VarintError } {
+    let n: u64 = input.len()
+    let val: u32 = 0u32
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let pos: u64 = at + i
+        if pos >= n {
+            fail .Insufficient
+        }
+        let b: u8 = input[pos]
+        if i == 4u64 && b >= 0x10u8 {
+            fail .Overflow
+        }
+        if b == 0u8 && i > 0u64 {
+            fail .NotMinimal
+        }
+        val |= (b & 0x7Fu8).to_u32() << (i * 7u64).to_u32()
+        if (b & 0x80u8) == 0u8 {
+            return (val, pos + 1u64)
+        }
+        i += 1u64
+    }
+    fail .Overflow
+}
+
+/// Decodes a canonical `u32` unsigned varint from the beginning of `input`,
+/// returning `(value, bytes_consumed)`.
+@inline
+pub fn varint_decode_u32(input: [u8]) -> (u32, u64) fails { VarintError } {
+    varint_decode_u32_at(input, 0u64)?
+}
+
+/// Decodes a canonical `u64` unsigned varint from `input[at..]`, returning `(value, next_offset)`.
+/// Matches `unsigned-varint 0.8.0`: maximum 9 bytes (63 bits) and minimal encoding.
+@inline
+pub fn varint_decode_u64_at(input: [u8], at: u64) -> (u64, u64) fails { VarintError } {
+    let n: u64 = input.len()
+    if at >= n {
+        fail .Insufficient
+    }
+    let b0: u8 = input[at]
+    if b0 < 0x80u8 {
+        return (b0.to_u64(), at + 1u64)
+    }
+    if at + 1u64 < n {
+        let b1: u8 = input[at + 1u64]
+        if b1 < 0x80u8 {
+            if b1 == 0u8 {
+                fail .NotMinimal
+            }
+            let v: u64 = (b0 & 0x7Fu8).to_u64() | (b1.to_u64() << 7u64)
+            return (v, at + 2u64)
+        }
+    }
+    varint_decode_u64_slow(input, at)?
+}
+
+priv fn varint_decode_u64_slow(input: [u8], at: u64) -> (u64, u64) fails { VarintError } {
+    let n: u64 = input.len()
+    let val: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 9u64 {
+        let pos: u64 = at + i
+        if pos >= n {
+            fail .Insufficient
+        }
+        let b: u8 = input[pos]
+        if i == 8u64 && (b & 0x80u8) != 0u8 {
+            fail .Overflow
+        }
+        if b == 0u8 && i > 0u64 {
+            fail .NotMinimal
+        }
+        val |= (b & 0x7Fu8).to_u64() << (i * 7u64)
+        if (b & 0x80u8) == 0u8 {
+            return (val, pos + 1u64)
+        }
+        i += 1u64
+    }
+    fail .Overflow
+}
+
+/// Decodes a canonical `u64` unsigned varint from the beginning of `input`,
+/// returning `(value, bytes_consumed)`.
+@inline
+pub fn varint_decode_u64(input: [u8]) -> (u64, u64) fails { VarintError } {
+    varint_decode_u64_at(input, 0u64)?
+}
+
+/// Encodes `val` as a canonical unsigned varint directly into `out`.
+@inline
+pub fn varint_encode_u32_into(val: u32, mut out: std.bytes.Bytes) {
+    if val < 0x80u32 {
+        out.push_byte(val.to_u8())
+        return ()
+    }
+    if val < 0x4000u32 {
+        out.push_byte(((val & 0x7Fu32) | 0x80u32).to_u8())
+        out.push_byte((val >> 7u32).to_u8())
+        return ()
+    }
+    let v: u32 = val
+    while v >= 0x80u32 {
+        out.push_byte(((v & 0x7Fu32) | 0x80u32).to_u8())
+        v = v >> 7u32
+    }
+    out.push_byte(v.to_u8())
+}
+
+/// Encodes `val` as a canonical unsigned varint directly into `out`.
+@inline
+pub fn varint_encode_u64_into(val: u64, mut out: std.bytes.Bytes) {
+    if val < 0x80u64 {
+        out.push_byte(val.to_u8())
+        return ()
+    }
+    if val < 0x4000u64 {
+        out.push_byte(((val & 0x7Fu64) | 0x80u64).to_u8())
+        out.push_byte((val >> 7u64).to_u8())
+        return ()
+    }
+    let v: u64 = val
+    while v >= 0x80u64 {
+        out.push_byte(((v & 0x7Fu64) | 0x80u64).to_u8())
+        v = v >> 7u64
+    }
+    out.push_byte(v.to_u8())
+}
+
+/// Encodes `val` into a caller-provided stack buffer `dst` (must have `len >= 10`),
+/// returning the number of bytes written.
+@inline
+pub fn varint_encode_u64_buf(val: u64, mut dst: [u8]) -> u64 {
+    let v: u64 = val
+    let i: u64 = 0u64
+    while v >= 0x80u64 {
+        dst[i] = ((v & 0x7Fu64) | 0x80u64).to_u8()
+        v = v >> 7u64
+        i += 1u64
+    }
+    dst[i] = v.to_u8()
+    i + 1u64
+}
+
+/// Returns the encoded length in bytes of `val` as an unsigned varint.
+@inline
+pub fn varint_encoded_len_u64(val: u64) -> u64 {
+    let v: u64 = val
+    let len: u64 = 1u64
+    while v >= 0x80u64 {
+        v = v >> 7u64
+        len += 1u64
+    }
+    len
+}

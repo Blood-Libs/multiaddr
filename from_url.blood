@@ -1,0 +1,249 @@
+/// URL-to-Multiaddr conversion (`from_url` and `from_url_lossy`) matching
+/// `multiaddr 0.19.1/src/from_url.rs` (`ws`, `wss`, `http`, `https`, `unix`).
+namespace multiaddr
+
+/// Attempts to parse a URL into a [[Multiaddr]], failing with [[FromUrlErr.InformationLoss]]
+/// if username, password, unsupported path (for `http`/`https`), query, or fragment would be lost.
+pub fn from_url(url: str) -> Multiaddr fails { FromUrlErr } {
+    from_url_inner(url, false)?
+}
+
+/// Attempts to parse a URL into a [[Multiaddr]], ignoring any loss of URL components
+/// (username, password, path on `http`/`https`, query, fragment).
+pub fn from_url_lossy(url: str) -> Multiaddr fails { FromUrlErr } {
+    from_url_inner(url, true)?
+}
+
+@inline
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn eq_ascii_ci(a: [u8], lower_lit: [u8]) -> bool {
+    if a.len() != lower_lit.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if ascii_lower_byte(a[i]) != lower_lit[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn valid_scheme_bytes(s: [u8]) -> bool {
+    let n: u64 = s.len()
+    if n == 0u64 { return false }
+    let c0: u8 = ascii_lower_byte(s[0u64])
+    if c0 < 97u8 || c0 > 122u8 { return false }
+    let i: u64 = 1u64
+    while i < n {
+        let c: u8 = ascii_lower_byte(s[i])
+        let ok: bool = (c >= 97u8 && c <= 122u8)
+            || (c >= 48u8 && c <= 57u8)
+            || c == 0x2Bu8 || c == 0x2Du8 || c == 0x2Eu8
+        if !ok { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn from_url_inner(raw: str, lossy: bool) -> Multiaddr fails { FromUrlErr } {
+    // Trim leading/trailing C0 controls & spaces like WHATWG URL parser
+    let bytes: [u8] = raw
+    let start: u64 = 0u64
+    let end: u64 = bytes.len()
+    while start < end && bytes[start] <= 0x20u8 { start += 1u64 }
+    while end > start && bytes[end - 1u64] <= 0x20u8 { end -= 1u64 }
+    let s: [u8] = bytes[start..end]
+    let n: u64 = s.len()
+
+    let colon: u64 = std.bytes.find_byte(s, 0u64, n, 0x3Au8)
+    if colon == 0u64 || colon == n {
+        fail .BadUrl
+    }
+    let scheme: [u8] = s[0u64..colon]
+    if !valid_scheme_bytes(scheme) {
+        fail .BadUrl
+    }
+
+    let rest: [u8] = s[colon + 1u64..n]
+
+    // Scheme kind: 1=ws, 2=wss, 3=http, 4=https, 5=unix
+    let kind: u8 = if eq_ascii_ci(scheme, b"ws") { 1u8 }
+        else if eq_ascii_ci(scheme, b"wss") { 2u8 }
+        else if eq_ascii_ci(scheme, b"http") { 3u8 }
+        else if eq_ascii_ci(scheme, b"https") { 4u8 }
+        else if eq_ascii_ci(scheme, b"unix") { 5u8 }
+        else { fail .UnsupportedScheme }
+
+    // Split fragment `#`
+    let rn: u64 = rest.len()
+    let hash_pos: u64 = std.bytes.find_byte(rest, 0u64, rn, 0x23u8)
+    let has_fragment: bool = hash_pos < rn
+    let before_frag: [u8] = rest[0u64..hash_pos]
+
+    // Split query `?`
+    let bn: u64 = before_frag.len()
+    let q_pos: u64 = std.bytes.find_byte(before_frag, 0u64, bn, 0x3Fu8)
+    let has_query: bool = q_pos < bn
+    let before_query: [u8] = before_frag[0u64..q_pos]
+
+    if kind == 5u8 {
+        // `unix:/foo/bar` (or `unix:///foo/bar`)
+        let path_slice: [u8] = before_query
+        if path_slice.len() >= 2u64 && path_slice[0u64] == 0x2Fu8 && path_slice[1u64] == 0x2Fu8 {
+            // Authority present; reject userinfo if !lossy
+            let after_slashes: [u8] = path_slice[2u64..path_slice.len()]
+            let slash: u64 = std.bytes.find_byte(after_slashes, 0u64, after_slashes.len(), 0x2Fu8)
+            let auth: [u8] = after_slashes[0u64..slash]
+            let at_pos: u64 = std.bytes.find_byte(auth, 0u64, auth.len(), 0x40u8)
+            if at_pos < auth.len() && !lossy {
+                let ui: [u8] = auth[0u64..at_pos]
+                let ui_colon: u64 = std.bytes.find_byte(ui, 0u64, ui.len(), 0x3Au8)
+                let user_non_empty: bool = ui_colon > 0u64
+                let has_pass: bool = ui_colon < ui.len()
+                if user_non_empty || has_pass {
+                    fail .InformationLoss
+                }
+            }
+            path_slice = after_slashes[slash..after_slashes.len()]
+        }
+        if !lossy && (has_query || has_fragment) {
+            fail .InformationLoss
+        }
+        let path_str: str = std.text.from_utf8_slice(path_slice) catch { _ => fail .BadUrl }
+        return Multiaddr.from_protocol(.Unix(move path_str))
+    }
+
+    // Internet schemes (`ws`, `wss`, `http`, `https`): require `//` authority
+    let qn: u64 = before_query.len()
+    if qn < 2u64 || before_query[0u64] != 0x2Fu8 || before_query[1u64] != 0x2Fu8 {
+        fail .BadUrl
+    }
+    let after_slashes: [u8] = before_query[2u64..qn]
+    let an: u64 = after_slashes.len()
+    let path_start: u64 = std.bytes.find_byte(after_slashes, 0u64, an, 0x2Fu8)
+    let authority: [u8] = after_slashes[0u64..path_start]
+    let raw_path: [u8] = if path_start < an { after_slashes[path_start..an] } else { b"/" }
+
+    // Split userinfo `@` (last `@` in authority)
+    let auth_len: u64 = authority.len()
+    let has_user: bool = false
+    let has_pass: bool = false
+    let hostport: [u8] = authority
+    let at_idx: u64 = auth_len
+    let scan: u64 = 0u64
+    while scan < auth_len {
+        if authority[scan] == 0x40u8 {
+            at_idx = scan
+        }
+        scan += 1u64
+    }
+    if at_idx < auth_len {
+        let userinfo: [u8] = authority[0u64..at_idx]
+        let ucolon: u64 = std.bytes.find_byte(userinfo, 0u64, userinfo.len(), 0x3Au8)
+        has_user = ucolon > 0u64
+        has_pass = ucolon < userinfo.len()
+        hostport = authority[at_idx + 1u64..auth_len]
+    }
+
+    let hplen: u64 = hostport.len()
+    if hplen == 0u64 {
+        fail .BadUrl
+    }
+
+    // Parse host and optional `:port` (handle bracketed `[ipv6]`)
+    let host_bytes: [u8] = hostport
+    let explicit_port: Option<u16> = .None
+    let is_ipv6_bracket: bool = false
+    if hostport[0u64] == 0x5Bu8 {
+        let close: u64 = std.bytes.find_byte(hostport, 1u64, hplen, 0x5Du8)
+        if close == hplen {
+            fail .BadUrl
+        }
+        host_bytes = hostport[1u64..close]
+        is_ipv6_bracket = true
+        let tail_start: u64 = close + 1u64
+        if tail_start < hplen {
+            if hostport[tail_start] != 0x3Au8 {
+                fail .BadUrl
+            }
+            let pslice: [u8] = hostport[tail_start + 1u64..hplen]
+            if pslice.len() > 0u64 {
+                let pval: u16 = parse_u16_bytes(pslice) catch { _ => fail .BadUrl }
+                explicit_port = .Some(pval)
+            }
+        }
+    } else {
+        let pcolon: u64 = std.bytes.find_byte(hostport, 0u64, hplen, 0x3Au8)
+        if pcolon < hplen {
+            host_bytes = hostport[0u64..pcolon]
+            let pslice: [u8] = hostport[pcolon + 1u64..hplen]
+            if pslice.len() > 0u64 {
+                let pval: u16 = parse_u16_bytes(pslice) catch { _ => fail .BadUrl }
+                explicit_port = .Some(pval)
+            }
+        }
+    }
+
+    if host_bytes.len() == 0u64 {
+        fail .BadUrl
+    }
+    // Reject forbidden host characters (spaces, controls, '/', '?', '#', '@')
+    let hi: u64 = 0u64
+    while hi < host_bytes.len() {
+        let hb: u8 = host_bytes[hi]
+        if hb <= 0x20u8 || hb == 0x7Fu8 || hb == 0x2Fu8 || hb == 0x3Fu8 || hb == 0x23u8 || hb == 0x40u8 {
+            fail .BadUrl
+        }
+        hi += 1u64
+    }
+
+    let default_port: u16 = if kind == 1u8 || kind == 3u8 { 80u16 } else { 443u16 }
+    let port_val: u16 = explicit_port ?? default_port
+    let lost_path: bool = kind == 3u8 || kind == 4u8
+
+    if !lossy {
+        let path_non_root: bool = lost_path && !(raw_path.len() == 0u64 || (raw_path.len() == 1u64 && raw_path[0u64] == 0x2Fu8))
+        if has_user || has_pass || path_non_root || has_query || has_fragment {
+            fail .InformationLoss
+        }
+    }
+
+    let out: Multiaddr = Multiaddr.with_capacity(64u64)
+    if is_ipv6_bracket {
+        let v6: Ipv6Addr = Ipv6Addr.parse_bytes(host_bytes) catch { _ => fail .BadUrl }
+        out.push(.Ip6(v6))
+    } else {
+        match try Ipv4Addr.parse_bytes(host_bytes) {
+            .Ok(v4) => out.push(.Ip4(v4)),
+            .Err(_) => {
+                // Lowercase ASCII DNS hostname like `url::Url`
+                let lower: std.bytes.Bytes = std.bytes.Bytes.with_capacity(host_bytes.len())
+                let di: u64 = 0u64
+                while di < host_bytes.len() {
+                    lower.push_byte(ascii_lower_byte(host_bytes[di]))
+                    di += 1u64
+                }
+                let dns_str: str = lower.into_str() catch { _ => fail .BadUrl }
+                out.push(.Dns(move dns_str))
+            },
+        }
+    }
+    out.push(.Tcp(port_val))
+    if kind == 1u8 {
+        let pstr: str = std.text.from_utf8_slice(raw_path) catch { _ => fail .BadUrl }
+        out.push(.Ws(move pstr))
+    } else if kind == 2u8 {
+        let pstr: str = std.text.from_utf8_slice(raw_path) catch { _ => fail .BadUrl }
+        out.push(.Wss(move pstr))
+    } else if kind == 3u8 {
+        out.push(.Http)
+    } else {
+        out.push(.Https)
+    }
+    out
+}

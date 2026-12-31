@@ -1,0 +1,471 @@
+/// Core `Multiaddr` type and zero-allocation iterators (`ProtocolIter`, `ProtoStackIter`)
+/// matching `multiaddr 0.19.1` (`multiformats/rust-multiaddr`, MIT).
+namespace multiaddr
+
+// ---------------------------------------------------------------------------
+// Zero-Copy Iterators
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation iterator over [[ProtocolRef]] components of a validated wire buffer.
+@derive(Copy)
+pub struct ProtocolIter {
+    priv src: [u8],
+    priv pos: u64,
+}
+
+/// Creates a [[ProtocolIter]] over an already-validated multiaddr binary wire slice.
+@inline
+pub fn ProtocolIter.new(wire: [u8]) -> ProtocolIter {
+    ProtocolIter { src: wire, pos: 0u64 }
+}
+
+/// Yields the next [[ProtocolRef]] from the wire buffer, or `.None` at the end.
+/// Zero heap allocations!
+@inline
+pub fn ProtocolIter.next(mut it: ProtocolIter) -> Option<ProtocolRef> {
+    if it.pos >= it.src.len() {
+        return .None
+    }
+    let (p, next_pos) = protocol_decode_unchecked_at(it.src, it.pos)
+    it.pos = next_pos
+    .Some(p)
+}
+
+/// Returns the remaining unparsed binary wire bytes.
+@inline
+pub fn ProtocolIter.remaining(it: ProtocolIter) -> [u8] {
+    it.src[it.pos..it.src.len()]
+}
+
+/// Counts the number of protocols remaining in `it` (zero heap allocations).
+pub fn ProtocolIter.count(mut it: ProtocolIter) -> u64 {
+    let c: u64 = 0u64
+    while it.next() is .Some(_) {
+        c += 1u64
+    }
+    c
+}
+
+/// Zero-allocation iterator over the canonical protocol tag strings (e.g. `"ip4"`, `"tcp"`),
+/// matching `multiaddr::ProtoStackIter`.
+@derive(Copy)
+pub struct ProtoStackIter {
+    priv inner: ProtocolIter,
+}
+
+/// Yields the next protocol tag name, or `.None` at the end.
+@inline
+pub fn ProtoStackIter.next(mut it: ProtoStackIter) -> Option<str> {
+    match it.inner.next() {
+        .Some(p) => .Some(p.tag()),
+        .None => .None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wire-Slice Suffix / Prefix Helpers (Zero-Alloc)
+// ---------------------------------------------------------------------------
+
+/// Checks whether validated wire slice `wire` ends with wire slice `suffix` (zero allocs).
+@inline
+pub fn bytes_ends_with(wire: [u8], suffix: [u8]) -> bool {
+    let n: u64 = wire.len()
+    let m: u64 = suffix.len()
+    if n < m {
+        return false
+    }
+    std.bytes.eq(wire[n - m..n], suffix)
+}
+
+/// Checks whether validated wire slice `wire` starts with wire slice `prefix` (zero allocs).
+@inline
+pub fn bytes_starts_with(wire: [u8], prefix: [u8]) -> bool {
+    let n: u64 = wire.len()
+    let m: u64 = prefix.len()
+    if n < m {
+        return false
+    }
+    std.bytes.eq(wire[0u64..m], prefix)
+}
+
+// ---------------------------------------------------------------------------
+// Multiaddr
+// ---------------------------------------------------------------------------
+
+/// An owned, validated self-describing network multiaddress backed by its canonical
+/// unsigned-varint binary wire representation (matching `multiaddr::Multiaddr`).
+pub struct Multiaddr {
+    priv bytes: std.bytes.Bytes,
+}
+
+/// Creates a new empty [[Multiaddr]].
+@inline
+pub fn Multiaddr.empty() -> Multiaddr {
+    Multiaddr { bytes: std.bytes.Bytes.new() }
+}
+
+/// Creates a new empty [[Multiaddr]] pre-allocated with capacity `n` bytes.
+@inline
+pub fn Multiaddr.with_capacity(n: u64) -> Multiaddr {
+    Multiaddr { bytes: std.bytes.Bytes.with_capacity(n) }
+}
+
+/// Parses a human-readable multiaddr string (e.g. `"/ip4/127.0.0.1/tcp/4001/p2p/..."`).
+pub fn Multiaddr.from_str(s: str) -> Multiaddr fails { Error } {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    parse_str_into(s, mut buf)?
+    Multiaddr { bytes: move buf }
+}
+
+/// Parses `s` into a caller-supplied reusable binary wire buffer `buf` with zero heap allocations.
+@inline
+pub fn Multiaddr.from_str_into(s: str, mut buf: std.bytes.Bytes) fails { Error } {
+    parse_str_into(s, mut buf)?
+}
+
+/// Strictly validates and constructs a [[Multiaddr]] from a binary wire slice `b`.
+pub fn Multiaddr.from_bytes(b: [u8]) -> Multiaddr fails { Error } {
+    validate_bytes(b)?
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(b.len())
+    buf.push_bytes(b)
+    Multiaddr { bytes: move buf }
+}
+
+/// Strictly validates and constructs a [[Multiaddr]] by taking ownership of `v` without copying.
+pub fn Multiaddr.from_vec(move v: Vec<u8>) -> Multiaddr fails { Error } {
+    validate_bytes(v.view_of())?
+    Multiaddr { bytes: std.bytes.Bytes.from_vec(move v) }
+}
+
+/// Constructs a single-protocol [[Multiaddr]] from an owned [[Protocol]].
+pub fn Multiaddr.from_protocol(p: Protocol) -> Multiaddr {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    p.write_bytes_into(mut buf)
+    Multiaddr { bytes: move buf }
+}
+
+/// Constructs a single-protocol [[Multiaddr]] from a borrowed [[ProtocolRef]].
+pub fn Multiaddr.from_protocol_ref(p: ProtocolRef) -> Multiaddr {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    p.write_bytes_into(mut buf)
+    Multiaddr { bytes: move buf }
+}
+
+/// Constructs a `/ip4/<addr>` [[Multiaddr]].
+@inline
+pub fn Multiaddr.from_ip4(addr: Ipv4Addr) -> Multiaddr {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(5u64)
+    buf.push_byte(CODE_IP4.to_u8())
+    buf.push_bytes(addr.octets)
+    Multiaddr { bytes: move buf }
+}
+
+/// Constructs a `/ip6/<addr>` [[Multiaddr]].
+@inline
+pub fn Multiaddr.from_ip6(addr: Ipv6Addr) -> Multiaddr {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(17u64)
+    buf.push_byte(CODE_IP6.to_u8())
+    buf.push_bytes(addr.octets)
+    Multiaddr { bytes: move buf }
+}
+
+/// Constructs a `/ip4/...` or `/ip6/...` [[Multiaddr]] from an [[IpAddr]].
+@inline
+pub fn Multiaddr.from_ip(addr: IpAddr) -> Multiaddr {
+    match addr {
+        .V4(v4) => Multiaddr.from_ip4(v4),
+        .V6(v6) => Multiaddr.from_ip6(v6),
+    }
+}
+
+/// Returns the byte length of the binary wire representation (matching `Multiaddr::len`).
+@inline
+pub fn Multiaddr.len(m: Multiaddr) -> u64 {
+    m.bytes.len()
+}
+
+/// Returns `true` if this multiaddress has 0 bytes (0 protocols).
+@inline
+pub fn Multiaddr.is_empty(m: Multiaddr) -> bool {
+    m.bytes.is_empty()
+}
+
+/// Returns the number of protocol components in `m` (zero heap allocations).
+pub fn Multiaddr.len_protocols(m: Multiaddr) -> u64 {
+    let it: ProtocolIter = m.iter()
+    it.count()
+}
+
+/// Returns a borrowed view of the canonical binary wire bytes.
+@inline
+pub fn Multiaddr.as_bytes(m: Multiaddr) -> [u8] {
+    m.bytes.view_of()
+}
+
+/// Returns an owned copy of the canonical binary wire bytes.
+pub fn Multiaddr.to_vec(m: Multiaddr) -> Vec<u8> {
+    let src: [u8] = m.bytes.view_of()
+    let v: Vec<u8> = Vec.with_capacity(src.len())
+    let i: u64 = 0u64
+    while i < src.len() {
+        v.push(src[i])
+        i += 1u64
+    }
+    v
+}
+
+/// Formats `m` directly into reusable `text_buf` (cleared first) with zero heap allocations.
+@inline
+pub fn Multiaddr.to_string_into(m: Multiaddr, mut text_buf: std.bytes.Bytes) {
+    format_valid_bytes_into(m.bytes.view_of(), mut text_buf)
+}
+
+/// Formats `m` as its canonical human-readable string (e.g. `"/ip4/127.0.0.1/tcp/4001"`).
+pub fn Multiaddr.to_string(m: Multiaddr) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(m.bytes.len() * 2u64 + 16u64)
+    format_valid_bytes_into(m.bytes.view_of(), mut b)
+    b.into_str() ?? ""
+}
+
+/// Returns a zero-copy [[ProtocolIter]] over the protocols of `m`.
+@inline
+pub fn Multiaddr.iter(m: Multiaddr) -> ProtocolIter {
+    ProtocolIter.new(m.bytes.view_of())
+}
+
+/// Returns a zero-allocation [[ProtoStackIter]] over the protocol tag names of `m`.
+@inline
+pub fn Multiaddr.protocol_stack(m: Multiaddr) -> ProtoStackIter {
+    ProtoStackIter { inner: m.iter() }
+}
+
+/// Appends an owned [[Protocol]] to `m` in place (encapsulation).
+@inline
+pub fn Multiaddr.push(mut m: Multiaddr, p: Protocol) {
+    p.write_bytes_into(mut m.bytes)
+}
+
+/// Appends a borrowed [[ProtocolRef]] to `m` in place (encapsulation).
+@inline
+pub fn Multiaddr.push_ref(mut m: Multiaddr, p: ProtocolRef) {
+    p.write_bytes_into(mut m.bytes)
+}
+
+/// Appends all protocols of `other` onto `m` in place.
+@inline
+pub fn Multiaddr.push_multiaddr(mut m: Multiaddr, other: Multiaddr) {
+    m.bytes.push_bytes(other.as_bytes())
+}
+
+/// Consumes `m`, appends `p`, and returns the extended [[Multiaddr]].
+@inline
+pub fn Multiaddr.with(move m: Multiaddr, p: Protocol) -> Multiaddr {
+    m.push(p)
+    m
+}
+
+/// Consumes `m`, appends borrowed `p`, and returns the extended [[Multiaddr]].
+@inline
+pub fn Multiaddr.with_ref(move m: Multiaddr, p: ProtocolRef) -> Multiaddr {
+    m.push_ref(p)
+    m
+}
+
+/// Removes and returns the last [[Protocol]] from `m`, or `.None` if `m` is empty
+/// (decapsulation, matching `Multiaddr::pop`).
+pub fn Multiaddr.pop(mut m: Multiaddr) -> Option<Protocol> {
+    let n: u64 = m.bytes.len()
+    if n == 0u64 {
+        return .None
+    }
+    let last_start: u64 = 0u64
+    let last_owned: Option<Protocol> = .None
+    {
+        let src: [u8] = m.bytes.view_of()
+        let pos: u64 = 0u64
+        while pos < n {
+            let (p, next_pos) = protocol_decode_unchecked_at(src, pos)
+            if next_pos >= n {
+                last_start = pos
+                last_owned = .Some(p.to_owned())
+                break
+            }
+            pos = next_pos
+        }
+    }
+    m.bytes.truncate(last_start)
+    last_owned
+}
+
+/// Removes the last protocol from `m` in place with zero heap allocations,
+/// returning its multicodec `u32` code or `.None` if empty.
+pub fn Multiaddr.pop_code(mut m: Multiaddr) -> Option<u32> {
+    let n: u64 = m.bytes.len()
+    if n == 0u64 {
+        return .None
+    }
+    let last_start: u64 = 0u64
+    let last_code: u32 = 0u32
+    {
+        let src: [u8] = m.bytes.view_of()
+        let pos: u64 = 0u64
+        while pos < n {
+            let (p, next_pos) = protocol_decode_unchecked_at(src, pos)
+            if next_pos >= n {
+                last_start = pos
+                last_code = p.code()
+                break
+            }
+            pos = next_pos
+        }
+    }
+    m.bytes.truncate(last_start)
+    .Some(last_code)
+}
+
+/// Appends `/p2p/<peer>` if not already present at the end of `m`.
+/// If `m` already ends with `/p2p/<peer>` (identical), returns `.Ok(m)` unchanged.
+/// If `m` ends with a *different* `/p2p/...`, returns `.Err(m)` unmodified
+/// (exact parity with `Multiaddr::with_p2p`).
+pub fn Multiaddr.with_p2p(move m: Multiaddr, peer: PeerId) -> Result<Multiaddr, Multiaddr> {
+    let state: u8 = 0u8 // 0 = push, 1 = same peer, 2 = different peer
+    let peer_buf: [u8; 80] = [0u8; 80]
+    let plen: u64 = varint_encode_u64_buf(peer.multihash.code, mut peer_buf)
+    peer_buf[plen] = peer.multihash.size
+    plen += 1u64
+    let dsz: u64 = peer.multihash.size.to_u64()
+    let di: u64 = 0u64
+    while di < dsz {
+        peer_buf[plen + di] = peer.multihash.digest[di]
+        di += 1u64
+    }
+    let peer_wire: [u8] = peer_buf[0u64..plen + dsz]
+    {
+        let it: ProtocolIter = m.iter()
+        let last: Option<ProtocolRef> = .None
+        while it.next() is .Some(p) {
+            last = .Some(p)
+        }
+        if last is .Some(.P2p(existing)) {
+            if std.bytes.eq(existing, peer_wire) {
+                state = 1u8
+            } else {
+                state = 2u8
+            }
+        }
+    }
+    if state == 1u8 {
+        return .Ok(move m)
+    }
+    if state == 2u8 {
+        return .Err(move m)
+    }
+    m.push(.P2p(peer.clone()))
+    .Ok(move m)
+}
+
+/// Replaces the protocol at 0-based index `at` by invoking `by` with the existing [[ProtocolRef]].
+/// Returns `.None` if `at` is out of bounds or `by` returns `.None`
+/// (exact parity with `Multiaddr::replace`).
+pub fn Multiaddr.replace(
+    m: Multiaddr,
+    at: u64,
+    by: (ProtocolRef) -> Option<Protocol>,
+) -> Option<Multiaddr> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(m.bytes.len())
+    let replaced: bool = false
+    let it: ProtocolIter = m.iter()
+    let idx: u64 = 0u64
+    while it.next() is .Some(p) {
+        if idx == at {
+            match by(p) {
+                .Some(q) => {
+                    q.write_bytes_into(mut out)
+                    replaced = true
+                },
+                .None => return .None,
+            }
+        } else {
+            p.write_bytes_into(mut out)
+        }
+        idx += 1u64
+    }
+    if replaced {
+        .Some(Multiaddr { bytes: move out })
+    } else {
+        .None
+    }
+}
+
+/// Returns `true` if `other`'s wire bytes are a suffix of `m` (zero heap allocations).
+@inline
+pub fn Multiaddr.ends_with(m: Multiaddr, other: Multiaddr) -> bool {
+    bytes_ends_with(m.bytes.view_of(), other.bytes.view_of())
+}
+
+/// Returns `true` if `other`'s wire bytes are a prefix of `m` (zero heap allocations).
+@inline
+pub fn Multiaddr.starts_with(m: Multiaddr, other: Multiaddr) -> bool {
+    bytes_starts_with(m.bytes.view_of(), other.bytes.view_of())
+}
+
+/// Returns the first `Ip4` or `Ip6` address component in `m`, or `.None` if none is present
+/// (exact parity with `Multiaddr::ip_addr`; zero heap allocations).
+pub fn Multiaddr.ip_addr(m: Multiaddr) -> Option<IpAddr> {
+    let it: ProtocolIter = m.iter()
+    while it.next() is .Some(p) {
+        match p {
+            .Ip4(a) => return .Some(.V4(a)),
+            .Ip6(a) => return .Some(.V6(a)),
+            _ => (),
+        }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Standard Traits (`Eq`, `Ord`, `Hash`, `Show`, `Default`)
+// ---------------------------------------------------------------------------
+
+impl std.Default for Multiaddr {
+    fn default() -> Self {
+        Multiaddr.empty()
+    }
+}
+
+impl std.Eq for Multiaddr {
+    fn eq(a: Self, b: Self) -> bool {
+        std.bytes.eq(a.bytes.view_of(), b.bytes.view_of())
+    }
+}
+
+impl std.Ord for Multiaddr {
+    fn cmp(a: Self, b: Self) -> Ordering {
+        std.bytes.cmp(a.bytes.view_of(), b.bytes.view_of())
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
+@overflow(wrap)
+priv fn fnv1a_bytes(b: [u8]) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    let i: u64 = 0u64
+    let n: u64 = b.len()
+    while i < n {
+        h = (h ^ b[i].to_u64()) * 0x0100_0000_01b3u64
+        i += 1u64
+    }
+    h
+}
+
+impl std.Hash for Multiaddr {
+    fn hash(m: Self) -> u64 {
+        fnv1a_bytes(m.bytes.view_of())
+    }
+}
+
+impl std.Show for Multiaddr {
+    fn show(m: Self, mut s: str) {
+        s.push(m.to_string())
+    }
+}

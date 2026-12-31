@@ -1,0 +1,1457 @@
+/// Complete `multiaddr 0.19.1` protocol definitions (all 40 variants / 42 multicodec IDs),
+/// zero-copy `ProtocolRef`, owned `Protocol`, zero-allocation binary wire validator
+/// (`validate_bytes`), streaming zero-allocation text->wire parser (`parse_str_into`),
+/// and zero-allocation wire->text formatter (`format_bytes_into`).
+namespace multiaddr
+
+// ---------------------------------------------------------------------------
+// ProtocolRef (Zero-Copy Borrowed View Over Wire Bytes)
+// ---------------------------------------------------------------------------
+
+/// A zero-copy borrowed multiaddr protocol component (all 40 variants of `multiaddr 0.19.1`).
+/// Variable-length payloads borrow directly from the underlying binary wire slice with 0 allocs.
+@derive(Copy)
+pub enum ProtocolRef {
+    Dccp(u16),
+    Dns([u8]),
+    Dns4([u8]),
+    Dns6([u8]),
+    Dnsaddr([u8]),
+    Http,
+    Https,
+    Ip4(Ipv4Addr),
+    Ip6(Ipv6Addr),
+    P2pWebRtcDirect,
+    P2pWebRtcStar,
+    WebRTCDirect,
+    Certhash([u8]),
+    P2pWebSocketStar,
+    Memory(u64),
+    Onion { addr: [u8], port: u16 },
+    Onion3 { hash: [u8], port: u16 },
+    P2p([u8]),
+    P2pCircuit,
+    Quic,
+    QuicV1,
+    Sctp(u16),
+    Tcp(u16),
+    Tls,
+    Noise,
+    Udp(u16),
+    Udt,
+    Unix([u8]),
+    Utp,
+    WebTransport,
+    Ws([u8]),
+    Wss([u8]),
+    Ip6zone([u8]),
+    Ipcidr(u8),
+    Garlic64([u8]),
+    Garlic32([u8]),
+    Sni([u8]),
+    P2pStardust,
+    WebRTC,
+    HttpPath([u8]),
+}
+
+// ---------------------------------------------------------------------------
+// Protocol (Owned Protocol Component)
+// ---------------------------------------------------------------------------
+
+/// An owned multiaddr protocol component (all 40 variants of `multiaddr 0.19.1`).
+pub enum Protocol {
+    Dccp(u16),
+    Dns(str),
+    Dns4(str),
+    Dns6(str),
+    Dnsaddr(str),
+    Http,
+    Https,
+    Ip4(Ipv4Addr),
+    Ip6(Ipv6Addr),
+    P2pWebRtcDirect,
+    P2pWebRtcStar,
+    WebRTCDirect,
+    Certhash(Multihash),
+    P2pWebSocketStar,
+    Memory(u64),
+    Onion(OnionAddr),
+    Onion3(Onion3Addr),
+    P2p(PeerId),
+    P2pCircuit,
+    Quic,
+    QuicV1,
+    Sctp(u16),
+    Tcp(u16),
+    Tls,
+    Noise,
+    Udp(u16),
+    Udt,
+    Unix(str),
+    Utp,
+    WebTransport,
+    Ws(str),
+    Wss(str),
+    Ip6zone(str),
+    Ipcidr(u8),
+    Garlic64(Vec<u8>),
+    Garlic32(Vec<u8>),
+    Sni(str),
+    P2pStardust,
+    WebRTC,
+    HttpPath(str),
+}
+
+// ---------------------------------------------------------------------------
+// Equality Implementations
+// ---------------------------------------------------------------------------
+
+impl std.Eq for ProtocolRef {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            .Dccp(x) => match b { .Dccp(y) => x == y, _ => false },
+            .Dns(x) => match b { .Dns(y) => std.bytes.eq(x, y), _ => false },
+            .Dns4(x) => match b { .Dns4(y) => std.bytes.eq(x, y), _ => false },
+            .Dns6(x) => match b { .Dns6(y) => std.bytes.eq(x, y), _ => false },
+            .Dnsaddr(x) => match b { .Dnsaddr(y) => std.bytes.eq(x, y), _ => false },
+            .Http => b is .Http,
+            .Https => b is .Https,
+            .Ip4(x) => match b { .Ip4(y) => x == y, _ => false },
+            .Ip6(x) => match b { .Ip6(y) => x == y, _ => false },
+            .P2pWebRtcDirect => b is .P2pWebRtcDirect,
+            .P2pWebRtcStar => b is .P2pWebRtcStar,
+            .WebRTCDirect => b is .WebRTCDirect,
+            .Certhash(x) => match b { .Certhash(y) => std.bytes.eq(x, y), _ => false },
+            .P2pWebSocketStar => b is .P2pWebSocketStar,
+            .Memory(x) => match b { .Memory(y) => x == y, _ => false },
+            .Onion { addr: ax, port: px } => match b {
+                .Onion { addr: ay, port: py } => px == py && std.bytes.eq(ax, ay),
+                _ => false,
+            },
+            .Onion3 { hash: hx, port: px } => match b {
+                .Onion3 { hash: hy, port: py } => px == py && std.bytes.eq(hx, hy),
+                _ => false,
+            },
+            .P2p(x) => match b { .P2p(y) => std.bytes.eq(x, y), _ => false },
+            .P2pCircuit => b is .P2pCircuit,
+            .Quic => b is .Quic,
+            .QuicV1 => b is .QuicV1,
+            .Sctp(x) => match b { .Sctp(y) => x == y, _ => false },
+            .Tcp(x) => match b { .Tcp(y) => x == y, _ => false },
+            .Tls => b is .Tls,
+            .Noise => b is .Noise,
+            .Udp(x) => match b { .Udp(y) => x == y, _ => false },
+            .Udt => b is .Udt,
+            .Unix(x) => match b { .Unix(y) => std.bytes.eq(x, y), _ => false },
+            .Utp => b is .Utp,
+            .WebTransport => b is .WebTransport,
+            .Ws(x) => match b { .Ws(y) => std.bytes.eq(x, y), _ => false },
+            .Wss(x) => match b { .Wss(y) => std.bytes.eq(x, y), _ => false },
+            .Ip6zone(x) => match b { .Ip6zone(y) => std.bytes.eq(x, y), _ => false },
+            .Ipcidr(x) => match b { .Ipcidr(y) => x == y, _ => false },
+            .Garlic64(x) => match b { .Garlic64(y) => std.bytes.eq(x, y), _ => false },
+            .Garlic32(x) => match b { .Garlic32(y) => std.bytes.eq(x, y), _ => false },
+            .Sni(x) => match b { .Sni(y) => std.bytes.eq(x, y), _ => false },
+            .P2pStardust => b is .P2pStardust,
+            .WebRTC => b is .WebRTC,
+            .HttpPath(x) => match b { .HttpPath(y) => std.bytes.eq(x, y), _ => false },
+        }
+    }
+}
+
+impl std.Eq for Protocol {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            .Dccp(x) => match b { .Dccp(y) => x == y, _ => false },
+            .Dns(x) => match b { .Dns(y) => x == y, _ => false },
+            .Dns4(x) => match b { .Dns4(y) => x == y, _ => false },
+            .Dns6(x) => match b { .Dns6(y) => x == y, _ => false },
+            .Dnsaddr(x) => match b { .Dnsaddr(y) => x == y, _ => false },
+            .Http => b is .Http,
+            .Https => b is .Https,
+            .Ip4(x) => match b { .Ip4(y) => x == y, _ => false },
+            .Ip6(x) => match b { .Ip6(y) => x == y, _ => false },
+            .P2pWebRtcDirect => b is .P2pWebRtcDirect,
+            .P2pWebRtcStar => b is .P2pWebRtcStar,
+            .WebRTCDirect => b is .WebRTCDirect,
+            .Certhash(x) => match b { .Certhash(y) => x == y, _ => false },
+            .P2pWebSocketStar => b is .P2pWebSocketStar,
+            .Memory(x) => match b { .Memory(y) => x == y, _ => false },
+            .Onion(x) => match b { .Onion(y) => x == y, _ => false },
+            .Onion3(x) => match b { .Onion3(y) => x == y, _ => false },
+            .P2p(x) => match b { .P2p(y) => x == y, _ => false },
+            .P2pCircuit => b is .P2pCircuit,
+            .Quic => b is .Quic,
+            .QuicV1 => b is .QuicV1,
+            .Sctp(x) => match b { .Sctp(y) => x == y, _ => false },
+            .Tcp(x) => match b { .Tcp(y) => x == y, _ => false },
+            .Tls => b is .Tls,
+            .Noise => b is .Noise,
+            .Udp(x) => match b { .Udp(y) => x == y, _ => false },
+            .Udt => b is .Udt,
+            .Unix(x) => match b { .Unix(y) => x == y, _ => false },
+            .Utp => b is .Utp,
+            .WebTransport => b is .WebTransport,
+            .Ws(x) => match b { .Ws(y) => x == y, _ => false },
+            .Wss(x) => match b { .Wss(y) => x == y, _ => false },
+            .Ip6zone(x) => match b { .Ip6zone(y) => x == y, _ => false },
+            .Ipcidr(x) => match b { .Ipcidr(y) => x == y, _ => false },
+            .Garlic64(x) => match b { .Garlic64(y) => std.bytes.eq(x.view_of(), y.view_of()), _ => false },
+            .Garlic32(x) => match b { .Garlic32(y) => std.bytes.eq(x.view_of(), y.view_of()), _ => false },
+            .Sni(x) => match b { .Sni(y) => x == y, _ => false },
+            .P2pStardust => b is .P2pStardust,
+            .WebRTC => b is .WebRTC,
+            .HttpPath(x) => match b { .HttpPath(y) => x == y, _ => false },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tag Names & Multicodec IDs
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn is_slash_only(b: [u8]) -> bool {
+    b.len() == 1u64 && b[0u64] == 0x2Fu8
+}
+
+/// Returns the canonical human-readable protocol tag string (matching `Protocol::tag`).
+pub fn ProtocolRef.tag(p: ProtocolRef) -> str {
+    match p {
+        .Dccp(_) => "dccp",
+        .Dns(_) => "dns",
+        .Dns4(_) => "dns4",
+        .Dns6(_) => "dns6",
+        .Dnsaddr(_) => "dnsaddr",
+        .Http => "http",
+        .Https => "https",
+        .Ip4(_) => "ip4",
+        .Ip6(_) => "ip6",
+        .P2pWebRtcDirect => "p2p-webrtc-direct",
+        .P2pWebRtcStar => "p2p-webrtc-star",
+        .WebRTCDirect => "webrtc-direct",
+        .Certhash(_) => "certhash",
+        .P2pWebSocketStar => "p2p-websocket-star",
+        .Memory(_) => "memory",
+        .Onion { .. } => "onion",
+        .Onion3 { .. } => "onion3",
+        .P2p(_) => "p2p",
+        .P2pCircuit => "p2p-circuit",
+        .Quic => "quic",
+        .QuicV1 => "quic-v1",
+        .Sctp(_) => "sctp",
+        .Tcp(_) => "tcp",
+        .Tls => "tls",
+        .Noise => "noise",
+        .Udp(_) => "udp",
+        .Udt => "udt",
+        .Unix(_) => "unix",
+        .Utp => "utp",
+        .WebTransport => "webtransport",
+        .Ws(s) => if is_slash_only(s) { "ws" } else { "x-parity-ws" },
+        .Wss(s) => if is_slash_only(s) { "wss" } else { "x-parity-wss" },
+        .Ip6zone(_) => "ip6zone",
+        .Ipcidr(_) => "ipcidr",
+        .Garlic64(_) => "garlic64",
+        .Garlic32(_) => "garlic32",
+        .Sni(_) => "sni",
+        .P2pStardust => "p2p-stardust",
+        .WebRTC => "webrtc",
+        .HttpPath(_) => "http-path",
+    }
+}
+
+/// Returns the multicodec wire code for `p`.
+pub fn ProtocolRef.code(p: ProtocolRef) -> u32 {
+    match p {
+        .Dccp(_) => CODE_DCCP,
+        .Dns(_) => CODE_DNS,
+        .Dns4(_) => CODE_DNS4,
+        .Dns6(_) => CODE_DNS6,
+        .Dnsaddr(_) => CODE_DNSADDR,
+        .Http => CODE_HTTP,
+        .Https => CODE_HTTPS,
+        .Ip4(_) => CODE_IP4,
+        .Ip6(_) => CODE_IP6,
+        .P2pWebRtcDirect => CODE_P2P_WEBRTC_DIRECT,
+        .P2pWebRtcStar => CODE_P2P_WEBRTC_STAR,
+        .WebRTCDirect => CODE_WEBRTC_DIRECT,
+        .Certhash(_) => CODE_CERTHASH,
+        .P2pWebSocketStar => CODE_P2P_WEBSOCKET_STAR,
+        .Memory(_) => CODE_MEMORY,
+        .Onion { .. } => CODE_ONION,
+        .Onion3 { .. } => CODE_ONION3,
+        .P2p(_) => CODE_P2P,
+        .P2pCircuit => CODE_P2P_CIRCUIT,
+        .Quic => CODE_QUIC,
+        .QuicV1 => CODE_QUIC_V1,
+        .Sctp(_) => CODE_SCTP,
+        .Tcp(_) => CODE_TCP,
+        .Tls => CODE_TLS,
+        .Noise => CODE_NOISE,
+        .Udp(_) => CODE_UDP,
+        .Udt => CODE_UDT,
+        .Unix(_) => CODE_UNIX,
+        .Utp => CODE_UTP,
+        .WebTransport => CODE_WEBTRANSPORT,
+        .Ws(s) => if is_slash_only(s) { CODE_WS } else { CODE_WS_WITH_PATH },
+        .Wss(s) => if is_slash_only(s) { CODE_WSS } else { CODE_WSS_WITH_PATH },
+        .Ip6zone(_) => CODE_IP6ZONE,
+        .Ipcidr(_) => CODE_IPCIDR,
+        .Garlic64(_) => CODE_GARLIC64,
+        .Garlic32(_) => CODE_GARLIC32,
+        .Sni(_) => CODE_SNI,
+        .P2pStardust => CODE_P2P_STARDUST,
+        .WebRTC => CODE_WEBRTC,
+        .HttpPath(_) => CODE_HTTP_PATH,
+    }
+}
+
+/// Returns the canonical human-readable protocol tag string for an owned [[Protocol]].
+pub fn Protocol.tag(p: Protocol) -> str {
+    match p {
+        .Dccp(_) => "dccp",
+        .Dns(_) => "dns",
+        .Dns4(_) => "dns4",
+        .Dns6(_) => "dns6",
+        .Dnsaddr(_) => "dnsaddr",
+        .Http => "http",
+        .Https => "https",
+        .Ip4(_) => "ip4",
+        .Ip6(_) => "ip6",
+        .P2pWebRtcDirect => "p2p-webrtc-direct",
+        .P2pWebRtcStar => "p2p-webrtc-star",
+        .WebRTCDirect => "webrtc-direct",
+        .Certhash(_) => "certhash",
+        .P2pWebSocketStar => "p2p-websocket-star",
+        .Memory(_) => "memory",
+        .Onion(_) => "onion",
+        .Onion3(_) => "onion3",
+        .P2p(_) => "p2p",
+        .P2pCircuit => "p2p-circuit",
+        .Quic => "quic",
+        .QuicV1 => "quic-v1",
+        .Sctp(_) => "sctp",
+        .Tcp(_) => "tcp",
+        .Tls => "tls",
+        .Noise => "noise",
+        .Udp(_) => "udp",
+        .Udt => "udt",
+        .Unix(_) => "unix",
+        .Utp => "utp",
+        .WebTransport => "webtransport",
+        .Ws(s) => if s == "/" { "ws" } else { "x-parity-ws" },
+        .Wss(s) => if s == "/" { "wss" } else { "x-parity-wss" },
+        .Ip6zone(_) => "ip6zone",
+        .Ipcidr(_) => "ipcidr",
+        .Garlic64(_) => "garlic64",
+        .Garlic32(_) => "garlic32",
+        .Sni(_) => "sni",
+        .P2pStardust => "p2p-stardust",
+        .WebRTC => "webrtc",
+        .HttpPath(_) => "http-path",
+    }
+}
+
+/// Returns the multicodec wire code for an owned [[Protocol]].
+pub fn Protocol.code(p: Protocol) -> u32 {
+    match p {
+        .Dccp(_) => CODE_DCCP,
+        .Dns(_) => CODE_DNS,
+        .Dns4(_) => CODE_DNS4,
+        .Dns6(_) => CODE_DNS6,
+        .Dnsaddr(_) => CODE_DNSADDR,
+        .Http => CODE_HTTP,
+        .Https => CODE_HTTPS,
+        .Ip4(_) => CODE_IP4,
+        .Ip6(_) => CODE_IP6,
+        .P2pWebRtcDirect => CODE_P2P_WEBRTC_DIRECT,
+        .P2pWebRtcStar => CODE_P2P_WEBRTC_STAR,
+        .WebRTCDirect => CODE_WEBRTC_DIRECT,
+        .Certhash(_) => CODE_CERTHASH,
+        .P2pWebSocketStar => CODE_P2P_WEBSOCKET_STAR,
+        .Memory(_) => CODE_MEMORY,
+        .Onion(_) => CODE_ONION,
+        .Onion3(_) => CODE_ONION3,
+        .P2p(_) => CODE_P2P,
+        .P2pCircuit => CODE_P2P_CIRCUIT,
+        .Quic => CODE_QUIC,
+        .QuicV1 => CODE_QUIC_V1,
+        .Sctp(_) => CODE_SCTP,
+        .Tcp(_) => CODE_TCP,
+        .Tls => CODE_TLS,
+        .Noise => CODE_NOISE,
+        .Udp(_) => CODE_UDP,
+        .Udt => CODE_UDT,
+        .Unix(_) => CODE_UNIX,
+        .Utp => CODE_UTP,
+        .WebTransport => CODE_WEBTRANSPORT,
+        .Ws(s) => if s == "/" { CODE_WS } else { CODE_WS_WITH_PATH },
+        .Wss(s) => if s == "/" { CODE_WSS } else { CODE_WSS_WITH_PATH },
+        .Ip6zone(_) => CODE_IP6ZONE,
+        .Ipcidr(_) => CODE_IPCIDR,
+        .Garlic64(_) => CODE_GARLIC64,
+        .Garlic32(_) => CODE_GARLIC32,
+        .Sni(_) => CODE_SNI,
+        .P2pStardust => CODE_P2P_STARDUST,
+        .WebRTC => CODE_WEBRTC,
+        .HttpPath(_) => CODE_HTTP_PATH,
+    }
+}
+
+/// Converts a zero-copy [[ProtocolRef]] into an owned [[Protocol]].
+pub fn ProtocolRef.to_owned(p: ProtocolRef) -> Protocol {
+    match p {
+        .Dccp(v) => .Dccp(v),
+        .Dns(b) => .Dns(std.text.from_utf8_slice(b) ?? ""),
+        .Dns4(b) => .Dns4(std.text.from_utf8_slice(b) ?? ""),
+        .Dns6(b) => .Dns6(std.text.from_utf8_slice(b) ?? ""),
+        .Dnsaddr(b) => .Dnsaddr(std.text.from_utf8_slice(b) ?? ""),
+        .Http => .Http,
+        .Https => .Https,
+        .Ip4(a) => .Ip4(a),
+        .Ip6(a) => .Ip6(a),
+        .P2pWebRtcDirect => .P2pWebRtcDirect,
+        .P2pWebRtcStar => .P2pWebRtcStar,
+        .WebRTCDirect => .WebRTCDirect,
+        .Certhash(b) => .Certhash(Multihash.from_bytes(b) ?? Multihash { code: 0u64, size: 0u8, digest: [0u8; 64] }),
+        .P2pWebSocketStar => .P2pWebSocketStar,
+        .Memory(v) => .Memory(v),
+        .Onion { addr, port } => {
+            let arr: [u8; 10] = [0u8; 10]
+            let i: u64 = 0u64
+            while i < 10u64 && i < addr.len() { arr[i] = addr[i]; i += 1u64 }
+            .Onion(OnionAddr { hash: arr, port })
+        },
+        .Onion3 { hash, port } => {
+            let arr: [u8; 35] = [0u8; 35]
+            let i: u64 = 0u64
+            while i < 35u64 && i < hash.len() { arr[i] = hash[i]; i += 1u64 }
+            .Onion3(Onion3Addr { hash: arr, port })
+        },
+        .P2p(b) => .P2p(PeerId.from_bytes(b) ?? PeerId { multihash: Multihash { code: 0u64, size: 0u8, digest: [0u8; 64] } }),
+        .P2pCircuit => .P2pCircuit,
+        .Quic => .Quic,
+        .QuicV1 => .QuicV1,
+        .Sctp(v) => .Sctp(v),
+        .Tcp(v) => .Tcp(v),
+        .Tls => .Tls,
+        .Noise => .Noise,
+        .Udp(v) => .Udp(v),
+        .Udt => .Udt,
+        .Unix(b) => .Unix(std.text.from_utf8_slice(b) ?? ""),
+        .Utp => .Utp,
+        .WebTransport => .WebTransport,
+        .Ws(b) => .Ws(std.text.from_utf8_slice(b) ?? "/"),
+        .Wss(b) => .Wss(std.text.from_utf8_slice(b) ?? "/"),
+        .Ip6zone(b) => .Ip6zone(std.text.from_utf8_slice(b) ?? ""),
+        .Ipcidr(v) => .Ipcidr(v),
+        .Garlic64(b) => {
+            let v: Vec<u8> = Vec.with_capacity(b.len())
+            let i: u64 = 0u64
+            while i < b.len() { v.push(b[i]); i += 1u64 }
+            .Garlic64(move v)
+        },
+        .Garlic32(b) => {
+            let v: Vec<u8> = Vec.with_capacity(b.len())
+            let i: u64 = 0u64
+            while i < b.len() { v.push(b[i]); i += 1u64 }
+            .Garlic32(move v)
+        },
+        .Sni(b) => .Sni(std.text.from_utf8_slice(b) ?? ""),
+        .P2pStardust => .P2pStardust,
+        .WebRTC => .WebRTC,
+        .HttpPath(b) => .HttpPath(std.text.from_utf8_slice(b) ?? ""),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Binary Wire Decoding (Zero-Alloc)
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn read_len_prefixed(input: [u8], pos: u64) -> ([u8], u64) fails { Error } {
+    let (sz, after_len) = varint_decode_u64_at(input, pos) catch { e => fail .InvalidUvar(e) }
+    let avail: u64 = input.len() - after_len
+    if sz > avail {
+        fail .DataLessThanLen
+    }
+    let end: u64 = after_len + sz
+    (input[after_len..end], end)
+}
+
+@inline
+priv fn read_utf8_prefixed(input: [u8], pos: u64) -> ([u8], u64) fails { Error } {
+    let (data, end) = read_len_prefixed(input, pos)?
+    std.bytes.validate_utf8(data) catch { _ => fail .InvalidUtf8 }
+    (data, end)
+}
+
+/// Decodes a single protocol from `input[at..]`, returning `(ProtocolRef, next_offset)`.
+/// Performs full strict validation (minimal varints, exact lengths, UTF-8, Multihash, PeerId).
+/// Zero heap allocations!
+pub fn protocol_decode_at(input: [u8], at: u64) -> (ProtocolRef, u64) fails { Error } {
+    let n: u64 = input.len()
+    let (id, pos) = varint_decode_u32_at(input, at) catch { e => fail .InvalidUvar(e) }
+    match id {
+        CODE_IP4 => {
+            if n - pos < 4u64 { fail .DataLessThanLen }
+            (.Ip4(Ipv4Addr.new(input[pos], input[pos + 1u64], input[pos + 2u64], input[pos + 3u64])), pos + 4u64)
+        },
+        CODE_TCP => {
+            if n - pos < 2u64 { fail .DataLessThanLen }
+            (.Tcp(std.bytes.load_u16_be(input, pos)), pos + 2u64)
+        },
+        CODE_UDP => {
+            if n - pos < 2u64 { fail .DataLessThanLen }
+            (.Udp(std.bytes.load_u16_be(input, pos)), pos + 2u64)
+        },
+        CODE_IP6 => {
+            if n - pos < 16u64 { fail .DataLessThanLen }
+            (.Ip6(Ipv6Addr.from_slice(input[pos..pos + 16u64])?), pos + 16u64)
+        },
+        CODE_P2P => {
+            let (data, end) = read_len_prefixed(input, pos)?
+            peer_id_validate_bytes(data)?
+            (.P2p(data), end)
+        },
+        CODE_QUIC_V1 => (.QuicV1, pos),
+        CODE_QUIC => (.Quic, pos),
+        CODE_TLS => (.Tls, pos),
+        CODE_NOISE => (.Noise, pos),
+        CODE_WS => (.Ws(b"/"), pos),
+        CODE_WSS => (.Wss(b"/"), pos),
+        CODE_DNS => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Dns(data), end)
+        },
+        CODE_DNS4 => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Dns4(data), end)
+        },
+        CODE_DNS6 => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Dns6(data), end)
+        },
+        CODE_DNSADDR => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Dnsaddr(data), end)
+        },
+        CODE_HTTP => (.Http, pos),
+        CODE_HTTPS => (.Https, pos),
+        CODE_HTTP_PATH => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.HttpPath(data), end)
+        },
+        CODE_WEBTRANSPORT => (.WebTransport, pos),
+        CODE_CERTHASH => {
+            let (data, end) = read_len_prefixed(input, pos)?
+            let _ = multihash_validate_bytes(data)?
+            (.Certhash(data), end)
+        },
+        CODE_WEBRTC_DIRECT => (.WebRTCDirect, pos),
+        CODE_WEBRTC => (.WebRTC, pos),
+        CODE_P2P_CIRCUIT => (.P2pCircuit, pos),
+        CODE_MEMORY => {
+            if n - pos < 8u64 { fail .DataLessThanLen }
+            (.Memory(std.bytes.load_u64_be(input, pos)), pos + 8u64)
+        },
+        CODE_DCCP => {
+            if n - pos < 2u64 { fail .DataLessThanLen }
+            (.Dccp(std.bytes.load_u16_be(input, pos)), pos + 2u64)
+        },
+        CODE_SCTP => {
+            if n - pos < 2u64 { fail .DataLessThanLen }
+            (.Sctp(std.bytes.load_u16_be(input, pos)), pos + 2u64)
+        },
+        CODE_UDT => (.Udt, pos),
+        CODE_UTP => (.Utp, pos),
+        CODE_UNIX => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Unix(data), end)
+        },
+        CODE_IP6ZONE => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Ip6zone(data), end)
+        },
+        CODE_IPCIDR => {
+            if n - pos < 1u64 { fail .DataLessThanLen }
+            (.Ipcidr(input[pos]), pos + 1u64)
+        },
+        CODE_SNI => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Sni(data), end)
+        },
+        CODE_ONION => {
+            if n - pos < 12u64 { fail .DataLessThanLen }
+            let port: u16 = std.bytes.load_u16_be(input, pos + 10u64)
+            (.Onion { addr: input[pos..pos + 10u64], port }, pos + 12u64)
+        },
+        CODE_ONION3 => {
+            if n - pos < 37u64 { fail .DataLessThanLen }
+            let port: u16 = std.bytes.load_u16_be(input, pos + 35u64)
+            (.Onion3 { hash: input[pos..pos + 35u64], port }, pos + 37u64)
+        },
+        CODE_GARLIC64 => {
+            let (data, end) = read_len_prefixed(input, pos)?
+            (.Garlic64(data), end)
+        },
+        CODE_GARLIC32 => {
+            let (data, end) = read_len_prefixed(input, pos)?
+            (.Garlic32(data), end)
+        },
+        CODE_WS_WITH_PATH => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Ws(data), end)
+        },
+        CODE_WSS_WITH_PATH => {
+            let (data, end) = read_utf8_prefixed(input, pos)?
+            (.Wss(data), end)
+        },
+        CODE_P2P_WEBRTC_DIRECT => (.P2pWebRtcDirect, pos),
+        CODE_P2P_WEBRTC_STAR => (.P2pWebRtcStar, pos),
+        CODE_P2P_WEBSOCKET_STAR => (.P2pWebSocketStar, pos),
+        CODE_P2P_STARDUST => (.P2pStardust, pos),
+        _ => fail .UnknownProtocolId(id),
+    }
+}
+
+/// Decodes a single [[ProtocolRef]] from the start of `input`, returning `(proto, rest)`.
+@inline
+pub fn ProtocolRef.from_bytes(input: [u8]) -> (ProtocolRef, [u8]) fails { Error } {
+    let (p, next_pos) = protocol_decode_at(input, 0u64)?
+    (p, input[next_pos..input.len()])
+}
+
+/// Decodes a single protocol from an ALREADY VALIDATED wire buffer (`Multiaddr` invariant),
+/// skipping redundant UTF-8 / Multihash / PeerId re-validation for maximum iteration speed.
+/// Zero heap allocations!
+@inline
+pub fn protocol_decode_unchecked_at(input: [u8], at: u64) -> (ProtocolRef, u64) {
+    let (id, pos) = varint_decode_u32_at(input, at) ?? (0u32, input.len())
+    match id {
+        CODE_IP4 => (.Ip4(Ipv4Addr.new(input[pos], input[pos + 1u64], input[pos + 2u64], input[pos + 3u64])), pos + 4u64),
+        CODE_TCP => (.Tcp(std.bytes.load_u16_be(input, pos)), pos + 2u64),
+        CODE_UDP => (.Udp(std.bytes.load_u16_be(input, pos)), pos + 2u64),
+        CODE_IP6 => (.Ip6(Ipv6Addr.from_slice(input[pos..pos + 16u64]) ?? IPV6_UNSPECIFIED), pos + 16u64),
+        CODE_P2P => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.P2p(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_QUIC_V1 => (.QuicV1, pos),
+        CODE_QUIC => (.Quic, pos),
+        CODE_TLS => (.Tls, pos),
+        CODE_NOISE => (.Noise, pos),
+        CODE_WS => (.Ws(b"/"), pos),
+        CODE_WSS => (.Wss(b"/"), pos),
+        CODE_DNS => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Dns(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_DNS4 => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Dns4(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_DNS6 => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Dns6(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_DNSADDR => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Dnsaddr(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_HTTP => (.Http, pos),
+        CODE_HTTPS => (.Https, pos),
+        CODE_HTTP_PATH => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.HttpPath(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_WEBTRANSPORT => (.WebTransport, pos),
+        CODE_CERTHASH => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Certhash(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_WEBRTC_DIRECT => (.WebRTCDirect, pos),
+        CODE_WEBRTC => (.WebRTC, pos),
+        CODE_P2P_CIRCUIT => (.P2pCircuit, pos),
+        CODE_MEMORY => (.Memory(std.bytes.load_u64_be(input, pos)), pos + 8u64),
+        CODE_DCCP => (.Dccp(std.bytes.load_u16_be(input, pos)), pos + 2u64),
+        CODE_SCTP => (.Sctp(std.bytes.load_u16_be(input, pos)), pos + 2u64),
+        CODE_UDT => (.Udt, pos),
+        CODE_UTP => (.Utp, pos),
+        CODE_UNIX => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Unix(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_IP6ZONE => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Ip6zone(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_IPCIDR => (.Ipcidr(input[pos]), pos + 1u64),
+        CODE_SNI => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Sni(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_ONION => {
+            let port: u16 = std.bytes.load_u16_be(input, pos + 10u64)
+            (.Onion { addr: input[pos..pos + 10u64], port }, pos + 12u64)
+        },
+        CODE_ONION3 => {
+            let port: u16 = std.bytes.load_u16_be(input, pos + 35u64)
+            (.Onion3 { hash: input[pos..pos + 35u64], port }, pos + 37u64)
+        },
+        CODE_GARLIC64 => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Garlic64(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_GARLIC32 => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Garlic32(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_WS_WITH_PATH => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Ws(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_WSS_WITH_PATH => {
+            let (sz, p1) = varint_decode_u64_at(input, pos) ?? (0u64, input.len())
+            (.Wss(input[p1..p1 + sz]), p1 + sz)
+        },
+        CODE_P2P_WEBRTC_DIRECT => (.P2pWebRtcDirect, pos),
+        CODE_P2P_WEBRTC_STAR => (.P2pWebRtcStar, pos),
+        CODE_P2P_WEBSOCKET_STAR => (.P2pWebSocketStar, pos),
+        CODE_P2P_STARDUST => (.P2pStardust, pos),
+        _ => (.Http, input.len()),
+    }
+}
+
+/// Strictly validates an entire multiaddr binary wire slice with **0 heap allocations**:
+/// canonical minimal varints, known protocol IDs, exact payload lengths, valid UTF-8,
+/// valid Multihash<64> for `/certhash`, valid libp2p PeerId for `/p2p`, and no trailing garbage.
+pub fn validate_bytes(input: [u8]) fails { Error } {
+    let n: u64 = input.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let (_, next_pos) = protocol_decode_at(input, pos)?
+        pos = next_pos
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Binary Wire Encoding (Zero-Alloc Into Reusable Bytes)
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn write_len_prefixed(code: u32, payload: [u8], mut out: std.bytes.Bytes) {
+    varint_encode_u32_into(code, mut out)
+    varint_encode_u64_into(payload.len(), mut out)
+    out.push_bytes(payload)
+}
+
+/// Encodes `p` in canonical binary wire format directly into `out`.
+pub fn ProtocolRef.write_bytes_into(p: ProtocolRef, mut out: std.bytes.Bytes) {
+    match p {
+        .Ip4(addr) => {
+            varint_encode_u32_into(CODE_IP4, mut out)
+            out.push_bytes(addr.octets)
+        },
+        .Ip6(addr) => {
+            varint_encode_u32_into(CODE_IP6, mut out)
+            out.push_bytes(addr.octets)
+        },
+        .Tcp(port) => {
+            varint_encode_u32_into(CODE_TCP, mut out)
+            out.push_u16_be(port)
+        },
+        .Udp(port) => {
+            varint_encode_u32_into(CODE_UDP, mut out)
+            out.push_u16_be(port)
+        },
+        .Dccp(port) => {
+            varint_encode_u32_into(CODE_DCCP, mut out)
+            out.push_u16_be(port)
+        },
+        .Sctp(port) => {
+            varint_encode_u32_into(CODE_SCTP, mut out)
+            out.push_u16_be(port)
+        },
+        .Tls => varint_encode_u32_into(CODE_TLS, mut out),
+        .Noise => varint_encode_u32_into(CODE_NOISE, mut out),
+        .Dns(s) => write_len_prefixed(CODE_DNS, s, mut out),
+        .Dns4(s) => write_len_prefixed(CODE_DNS4, s, mut out),
+        .Dns6(s) => write_len_prefixed(CODE_DNS6, s, mut out),
+        .Dnsaddr(s) => write_len_prefixed(CODE_DNSADDR, s, mut out),
+        .Unix(s) => write_len_prefixed(CODE_UNIX, s, mut out),
+        .P2p(b) => write_len_prefixed(CODE_P2P, b, mut out),
+        .Onion { addr, port } => {
+            varint_encode_u32_into(CODE_ONION, mut out)
+            out.push_bytes(addr)
+            out.push_u16_be(port)
+        },
+        .Onion3 { hash, port } => {
+            varint_encode_u32_into(CODE_ONION3, mut out)
+            out.push_bytes(hash)
+            out.push_u16_be(port)
+        },
+        .Quic => varint_encode_u32_into(CODE_QUIC, mut out),
+        .QuicV1 => varint_encode_u32_into(CODE_QUIC_V1, mut out),
+        .Utp => varint_encode_u32_into(CODE_UTP, mut out),
+        .Udt => varint_encode_u32_into(CODE_UDT, mut out),
+        .Http => varint_encode_u32_into(CODE_HTTP, mut out),
+        .Https => varint_encode_u32_into(CODE_HTTPS, mut out),
+        .WebTransport => varint_encode_u32_into(CODE_WEBTRANSPORT, mut out),
+        .Ws(s) => {
+            if is_slash_only(s) {
+                varint_encode_u32_into(CODE_WS, mut out)
+            } else {
+                write_len_prefixed(CODE_WS_WITH_PATH, s, mut out)
+            }
+        },
+        .Wss(s) => {
+            if is_slash_only(s) {
+                varint_encode_u32_into(CODE_WSS, mut out)
+            } else {
+                write_len_prefixed(CODE_WSS_WITH_PATH, s, mut out)
+            }
+        },
+        .P2pWebSocketStar => varint_encode_u32_into(CODE_P2P_WEBSOCKET_STAR, mut out),
+        .P2pWebRtcStar => varint_encode_u32_into(CODE_P2P_WEBRTC_STAR, mut out),
+        .WebRTCDirect => varint_encode_u32_into(CODE_WEBRTC_DIRECT, mut out),
+        .Certhash(b) => write_len_prefixed(CODE_CERTHASH, b, mut out),
+        .P2pWebRtcDirect => varint_encode_u32_into(CODE_P2P_WEBRTC_DIRECT, mut out),
+        .P2pCircuit => varint_encode_u32_into(CODE_P2P_CIRCUIT, mut out),
+        .Memory(port) => {
+            varint_encode_u32_into(CODE_MEMORY, mut out)
+            out.push_u64_be(port)
+        },
+        .Ip6zone(z) => write_len_prefixed(CODE_IP6ZONE, z, mut out),
+        .Ipcidr(mask) => {
+            varint_encode_u32_into(CODE_IPCIDR, mut out)
+            out.push_byte(mask)
+        },
+        .Garlic64(b) => write_len_prefixed(CODE_GARLIC64, b, mut out),
+        .Garlic32(b) => write_len_prefixed(CODE_GARLIC32, b, mut out),
+        .Sni(s) => write_len_prefixed(CODE_SNI, s, mut out),
+        .P2pStardust => varint_encode_u32_into(CODE_P2P_STARDUST, mut out),
+        .WebRTC => varint_encode_u32_into(CODE_WEBRTC, mut out),
+        .HttpPath(s) => write_len_prefixed(CODE_HTTP_PATH, s, mut out),
+    }
+}
+
+/// Encodes an owned [[Protocol]] in canonical binary wire format directly into `out`.
+pub fn Protocol.write_bytes_into(p: Protocol, mut out: std.bytes.Bytes) {
+    match p {
+        .Ip4(addr) => {
+            varint_encode_u32_into(CODE_IP4, mut out)
+            out.push_bytes(addr.octets)
+        },
+        .Ip6(addr) => {
+            varint_encode_u32_into(CODE_IP6, mut out)
+            out.push_bytes(addr.octets)
+        },
+        .Tcp(port) => {
+            varint_encode_u32_into(CODE_TCP, mut out)
+            out.push_u16_be(port)
+        },
+        .Udp(port) => {
+            varint_encode_u32_into(CODE_UDP, mut out)
+            out.push_u16_be(port)
+        },
+        .Dccp(port) => {
+            varint_encode_u32_into(CODE_DCCP, mut out)
+            out.push_u16_be(port)
+        },
+        .Sctp(port) => {
+            varint_encode_u32_into(CODE_SCTP, mut out)
+            out.push_u16_be(port)
+        },
+        .Tls => varint_encode_u32_into(CODE_TLS, mut out),
+        .Noise => varint_encode_u32_into(CODE_NOISE, mut out),
+        .Dns(s) => write_len_prefixed(CODE_DNS, s, mut out),
+        .Dns4(s) => write_len_prefixed(CODE_DNS4, s, mut out),
+        .Dns6(s) => write_len_prefixed(CODE_DNS6, s, mut out),
+        .Dnsaddr(s) => write_len_prefixed(CODE_DNSADDR, s, mut out),
+        .Unix(s) => write_len_prefixed(CODE_UNIX, s, mut out),
+        .P2p(pid) => {
+            varint_encode_u32_into(CODE_P2P, mut out)
+            varint_encode_u64_into(pid.multihash.encoded_len(), mut out)
+            pid.write_bytes_into(mut out)
+        },
+        .Onion(o) => {
+            varint_encode_u32_into(CODE_ONION, mut out)
+            out.push_bytes(o.hash)
+            out.push_u16_be(o.port)
+        },
+        .Onion3(o) => {
+            varint_encode_u32_into(CODE_ONION3, mut out)
+            out.push_bytes(o.hash)
+            out.push_u16_be(o.port)
+        },
+        .Quic => varint_encode_u32_into(CODE_QUIC, mut out),
+        .QuicV1 => varint_encode_u32_into(CODE_QUIC_V1, mut out),
+        .Utp => varint_encode_u32_into(CODE_UTP, mut out),
+        .Udt => varint_encode_u32_into(CODE_UDT, mut out),
+        .Http => varint_encode_u32_into(CODE_HTTP, mut out),
+        .Https => varint_encode_u32_into(CODE_HTTPS, mut out),
+        .WebTransport => varint_encode_u32_into(CODE_WEBTRANSPORT, mut out),
+        .Ws(s) => {
+            if s == "/" {
+                varint_encode_u32_into(CODE_WS, mut out)
+            } else {
+                write_len_prefixed(CODE_WS_WITH_PATH, s, mut out)
+            }
+        },
+        .Wss(s) => {
+            if s == "/" {
+                varint_encode_u32_into(CODE_WSS, mut out)
+            } else {
+                write_len_prefixed(CODE_WSS_WITH_PATH, s, mut out)
+            }
+        },
+        .P2pWebSocketStar => varint_encode_u32_into(CODE_P2P_WEBSOCKET_STAR, mut out),
+        .P2pWebRtcStar => varint_encode_u32_into(CODE_P2P_WEBRTC_STAR, mut out),
+        .WebRTCDirect => varint_encode_u32_into(CODE_WEBRTC_DIRECT, mut out),
+        .Certhash(mh) => {
+            varint_encode_u32_into(CODE_CERTHASH, mut out)
+            varint_encode_u64_into(mh.encoded_len(), mut out)
+            mh.write_bytes_into(mut out)
+        },
+        .P2pWebRtcDirect => varint_encode_u32_into(CODE_P2P_WEBRTC_DIRECT, mut out),
+        .P2pCircuit => varint_encode_u32_into(CODE_P2P_CIRCUIT, mut out),
+        .Memory(port) => {
+            varint_encode_u32_into(CODE_MEMORY, mut out)
+            out.push_u64_be(port)
+        },
+        .Ip6zone(z) => write_len_prefixed(CODE_IP6ZONE, z, mut out),
+        .Ipcidr(mask) => {
+            varint_encode_u32_into(CODE_IPCIDR, mut out)
+            out.push_byte(mask)
+        },
+        .Garlic64(b) => write_len_prefixed(CODE_GARLIC64, b.view_of(), mut out),
+        .Garlic32(b) => write_len_prefixed(CODE_GARLIC32, b.view_of(), mut out),
+        .Sni(s) => write_len_prefixed(CODE_SNI, s, mut out),
+        .P2pStardust => varint_encode_u32_into(CODE_P2P_STARDUST, mut out),
+        .WebRTC => varint_encode_u32_into(CODE_WEBRTC, mut out),
+        .HttpPath(s) => write_len_prefixed(CODE_HTTP_PATH, s, mut out),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text Formatting (Zero-Alloc Into Reusable Bytes)
+// ---------------------------------------------------------------------------
+
+/// Formats a [[ProtocolRef]] in canonical human-readable text directly into `out`.
+/// Zero heap allocations when `out` has sufficient capacity!
+pub fn ProtocolRef.format_into(p: ProtocolRef, mut out: std.bytes.Bytes) {
+    out.push_byte(0x2Fu8)
+    out.push_str(p.tag())
+    match p {
+        .Dccp(port) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(port.to_u64())
+        },
+        .Dns(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .Dns4(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .Dns6(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .Dnsaddr(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .Ip4(addr) => {
+            out.push_byte(0x2Fu8)
+            addr.format_into(mut out)
+        },
+        .Ip6(addr) => {
+            out.push_byte(0x2Fu8)
+            addr.format_into(mut out)
+        },
+        .Certhash(raw) => {
+            out.push_byte(0x2Fu8)
+            multibase_encode_into(.Base64Url, raw, mut out)
+        },
+        .Memory(port) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(port)
+        },
+        .Onion { addr, port } => {
+            out.push_byte(0x2Fu8)
+            base32_encode_into(addr, BASE32_LOWER_ALPHA, false, mut out)
+            out.push_byte(0x3Au8)
+            out.push_u64(port.to_u64())
+        },
+        .Onion3 { hash, port } => {
+            out.push_byte(0x2Fu8)
+            base32_encode_into(hash, BASE32_LOWER_ALPHA, false, mut out)
+            out.push_byte(0x3Au8)
+            out.push_u64(port.to_u64())
+        },
+        .P2p(raw) => {
+            out.push_byte(0x2Fu8)
+            base58btc_encode_into(raw, mut out)
+        },
+        .Sctp(port) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(port.to_u64())
+        },
+        .Tcp(port) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(port.to_u64())
+        },
+        .Udp(port) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(port.to_u64())
+        },
+        .Unix(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .Ws(s) => {
+            if !is_slash_only(s) {
+                out.push_byte(0x2Fu8)
+                percent_encode_path_segment_into(s, mut out)
+            }
+        },
+        .Wss(s) => {
+            if !is_slash_only(s) {
+                out.push_byte(0x2Fu8)
+                percent_encode_path_segment_into(s, mut out)
+            }
+        },
+        .Ip6zone(z) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(z)
+        },
+        .Ipcidr(mask) => {
+            out.push_byte(0x2Fu8)
+            out.push_u64(mask.to_u64())
+        },
+        .Garlic64(addr) => {
+            out.push_byte(0x2Fu8)
+            base64_encode_into(addr, BASE64_GARLIC_ALPHA, false, mut out)
+        },
+        .Garlic32(addr) => {
+            out.push_byte(0x2Fu8)
+            base32_encode_into(addr, BASE32_LOWER_ALPHA, false, mut out)
+        },
+        .Sni(s) => {
+            out.push_byte(0x2Fu8)
+            out.push_bytes(s)
+        },
+        .HttpPath(s) => {
+            out.push_byte(0x2Fu8)
+            percent_encode_path_segment_into(s, mut out)
+        },
+        _ => (),
+    }
+}
+
+/// Formats an owned [[Protocol]] directly into `out`.
+pub fn Protocol.format_into(p: Protocol, mut out: std.bytes.Bytes) {
+    let wire: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    p.write_bytes_into(mut wire)
+    let (pref, _) = protocol_decode_unchecked_at(wire.view_of(), 0u64)
+    pref.format_into(mut out)
+}
+
+/// Formats an owned [[Protocol]] to an owned `str`.
+pub fn Protocol.to_string(p: Protocol) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    p.format_into(mut b)
+    b.into_str() ?? ""
+}
+
+impl std.Show for Protocol {
+    fn show(p: Self, mut s: str) {
+        s.push(p.to_string())
+    }
+}
+
+/// Validates and formats a raw multiaddr wire slice directly into `text_buf` (cleared first).
+/// Zero heap allocations when `text_buf` has sufficient capacity!
+pub fn format_bytes_into(wire: [u8], mut text_buf: std.bytes.Bytes) fails { Error } {
+    text_buf.clear()
+    let n: u64 = wire.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let (p, next_pos) = protocol_decode_at(wire, pos) catch {
+            e => {
+                text_buf.clear()
+                fail e
+            }
+        }
+        p.format_into(mut text_buf)
+        pos = next_pos
+    }
+}
+
+/// Formats an ALREADY VALIDATED wire slice (`Multiaddr` invariant) directly into `text_buf` (cleared first).
+/// Zero heap allocations when `text_buf` has sufficient capacity!
+pub fn format_valid_bytes_into(wire: [u8], mut text_buf: std.bytes.Bytes) {
+    text_buf.clear()
+    let n: u64 = wire.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let (p, next_pos) = protocol_decode_unchecked_at(wire, pos)
+        p.format_into(mut text_buf)
+        pos = next_pos
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation Streaming Text -> Wire Parser (`parse_str_into`)
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct SlashParts {
+    src: [u8],
+    pos: u64,
+    has_more: bool,
+}
+
+@inline
+priv fn SlashParts.next(mut it: SlashParts) -> Option<[u8]> {
+    if !it.has_more {
+        return .None
+    }
+    let n: u64 = it.src.len()
+    let start: u64 = it.pos
+    let sep: u64 = std.bytes.find_byte(it.src, start, n, 0x2Fu8)
+    let part: [u8] = it.src[start..sep]
+    if sep == n {
+        it.pos = n
+        it.has_more = false
+    } else {
+        it.pos = sep + 1u64
+        it.has_more = true
+    }
+    .Some(part)
+}
+
+@inline
+priv fn next_arg(mut parts: SlashParts) -> [u8] fails { Error } {
+    match parts.next() {
+        .Some(a) => a,
+        .None => fail .InvalidProtocolString,
+    }
+}
+
+priv fn write_percent_decoded_path(
+    arg: [u8],
+    plain_code: u32,
+    path_code: u32,
+    collapse_slash: bool,
+    mut wire_buf: std.bytes.Bytes,
+) fails { Error } {
+    let n: u64 = arg.len()
+    let pct: u64 = std.bytes.find_byte(arg, 0u64, n, 0x25u8)
+    if pct == n {
+        // Fast path: no `%` in segment, already valid UTF-8 from `str`.
+        if collapse_slash && is_slash_only(arg) {
+            varint_encode_u32_into(plain_code, mut wire_buf)
+        } else {
+            write_len_prefixed(path_code, arg, mut wire_buf)
+        }
+        return ()
+    }
+    if n <= 512u64 {
+        let tmp: [u8; 512] = [0u8; 512]
+        let dec_len: u64 = percent_decode_utf8_buf(arg, mut tmp)?
+        let dec: [u8] = tmp[0u64..dec_len]
+        if collapse_slash && is_slash_only(dec) {
+            varint_encode_u32_into(plain_code, mut wire_buf)
+        } else {
+            write_len_prefixed(path_code, dec, mut wire_buf)
+        }
+        return ()
+    }
+    let spill: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    percent_decode_utf8_into(arg, mut spill)?
+    let dec: [u8] = spill.view_of()
+    if collapse_slash && is_slash_only(dec) {
+        varint_encode_u32_into(plain_code, mut wire_buf)
+    } else {
+        write_len_prefixed(path_code, dec, mut wire_buf)
+    }
+}
+
+priv fn parse_one_protocol_into(
+    tag: [u8],
+    mut parts: SlashParts,
+    mut wire_buf: std.bytes.Bytes,
+) fails { Error } {
+    let tlen: u64 = tag.len()
+    if tlen == 2u64 {
+        if std.bytes.eq(tag, b"ws") {
+            varint_encode_u32_into(CODE_WS, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 3u64 {
+        let c0: u8 = tag[0u64]
+        if c0 == 0x69u8 { // 'i'
+            if std.bytes.eq(tag, b"ip4") {
+                let arg: [u8] = next_arg(mut parts)?
+                let addr: Ipv4Addr = Ipv4Addr.parse_bytes(arg)?
+                varint_encode_u32_into(CODE_IP4, mut wire_buf)
+                wire_buf.push_bytes(addr.octets)
+                return ()
+            }
+            if std.bytes.eq(tag, b"ip6") {
+                let arg: [u8] = next_arg(mut parts)?
+                let addr: Ipv6Addr = Ipv6Addr.parse_bytes(arg)?
+                varint_encode_u32_into(CODE_IP6, mut wire_buf)
+                wire_buf.push_bytes(addr.octets)
+                return ()
+            }
+        } else if c0 == 0x74u8 { // 't'
+            if std.bytes.eq(tag, b"tcp") {
+                let port: u16 = parse_u16_bytes(next_arg(mut parts)?)?
+                varint_encode_u32_into(CODE_TCP, mut wire_buf)
+                wire_buf.push_u16_be(port)
+                return ()
+            }
+            if std.bytes.eq(tag, b"tls") {
+                varint_encode_u32_into(CODE_TLS, mut wire_buf)
+                return ()
+            }
+        } else if c0 == 0x75u8 { // 'u'
+            if std.bytes.eq(tag, b"udp") {
+                let port: u16 = parse_u16_bytes(next_arg(mut parts)?)?
+                varint_encode_u32_into(CODE_UDP, mut wire_buf)
+                wire_buf.push_u16_be(port)
+                return ()
+            }
+            if std.bytes.eq(tag, b"udt") {
+                varint_encode_u32_into(CODE_UDT, mut wire_buf)
+                return ()
+            }
+            if std.bytes.eq(tag, b"utp") {
+                varint_encode_u32_into(CODE_UTP, mut wire_buf)
+                return ()
+            }
+        } else if c0 == 0x70u8 && std.bytes.eq(tag, b"p2p") {
+            let arg: [u8] = next_arg(mut parts)?
+            let raw: [u8; 80] = [0u8; 80]
+            let n: u64 = base58btc_decode_buf(arg, mut raw) catch { _ => fail .InvalidBase58 }
+            peer_id_validate_bytes(raw[0u64..n])?
+            write_len_prefixed(CODE_P2P, raw[0u64..n], mut wire_buf)
+            return ()
+        } else if c0 == 0x64u8 && std.bytes.eq(tag, b"dns") {
+            write_len_prefixed(CODE_DNS, next_arg(mut parts)?, mut wire_buf)
+            return ()
+        } else if c0 == 0x77u8 && std.bytes.eq(tag, b"wss") {
+            varint_encode_u32_into(CODE_WSS, mut wire_buf)
+            return ()
+        } else if c0 == 0x73u8 && std.bytes.eq(tag, b"sni") {
+            write_len_prefixed(CODE_SNI, next_arg(mut parts)?, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 4u64 {
+        let c0: u8 = tag[0u64]
+        if c0 == 0x64u8 { // 'd'
+            if std.bytes.eq(tag, b"dns4") {
+                write_len_prefixed(CODE_DNS4, next_arg(mut parts)?, mut wire_buf)
+                return ()
+            }
+            if std.bytes.eq(tag, b"dns6") {
+                write_len_prefixed(CODE_DNS6, next_arg(mut parts)?, mut wire_buf)
+                return ()
+            }
+            if std.bytes.eq(tag, b"dccp") {
+                let port: u16 = parse_u16_bytes(next_arg(mut parts)?)?
+                varint_encode_u32_into(CODE_DCCP, mut wire_buf)
+                wire_buf.push_u16_be(port)
+                return ()
+            }
+        } else if c0 == 0x68u8 && std.bytes.eq(tag, b"http") {
+            varint_encode_u32_into(CODE_HTTP, mut wire_buf)
+            return ()
+        } else if c0 == 0x71u8 && std.bytes.eq(tag, b"quic") {
+            varint_encode_u32_into(CODE_QUIC, mut wire_buf)
+            return ()
+        } else if c0 == 0x73u8 && std.bytes.eq(tag, b"sctp") {
+            let port: u16 = parse_u16_bytes(next_arg(mut parts)?)?
+            varint_encode_u32_into(CODE_SCTP, mut wire_buf)
+            wire_buf.push_u16_be(port)
+            return ()
+        } else if c0 == 0x75u8 && std.bytes.eq(tag, b"unix") {
+            write_len_prefixed(CODE_UNIX, next_arg(mut parts)?, mut wire_buf)
+            return ()
+        } else if c0 == 0x69u8 && std.bytes.eq(tag, b"ipfs") {
+            // Deprecated alias for `/p2p`: encodes with `CODE_P2P` (421) and formats as `/p2p`.
+            let arg: [u8] = next_arg(mut parts)?
+            let raw: [u8; 80] = [0u8; 80]
+            let n: u64 = base58btc_decode_buf(arg, mut raw) catch { _ => fail .InvalidBase58 }
+            peer_id_validate_bytes(raw[0u64..n])?
+            write_len_prefixed(CODE_P2P, raw[0u64..n], mut wire_buf)
+            return ()
+        }
+    } else if tlen == 5u64 {
+        if std.bytes.eq(tag, b"noise") {
+            varint_encode_u32_into(CODE_NOISE, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"https") {
+            varint_encode_u32_into(CODE_HTTPS, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"onion") {
+            let o: OnionAddr = parse_onion_v2_bytes(next_arg(mut parts)?)?
+            varint_encode_u32_into(CODE_ONION, mut wire_buf)
+            wire_buf.push_bytes(o.hash)
+            wire_buf.push_u16_be(o.port)
+            return ()
+        }
+    } else if tlen == 6u64 {
+        if std.bytes.eq(tag, b"memory") {
+            let port: u64 = parse_u64_bytes(next_arg(mut parts)?)?
+            varint_encode_u32_into(CODE_MEMORY, mut wire_buf)
+            wire_buf.push_u64_be(port)
+            return ()
+        }
+        if std.bytes.eq(tag, b"onion3") {
+            let o: Onion3Addr = parse_onion_v3_bytes(next_arg(mut parts)?)?
+            varint_encode_u32_into(CODE_ONION3, mut wire_buf)
+            wire_buf.push_bytes(o.hash)
+            wire_buf.push_u16_be(o.port)
+            return ()
+        }
+        if std.bytes.eq(tag, b"ipcidr") {
+            let mask: u8 = parse_u8_bytes(next_arg(mut parts)?)?
+            varint_encode_u32_into(CODE_IPCIDR, mut wire_buf)
+            wire_buf.push_byte(mask)
+            return ()
+        }
+        if std.bytes.eq(tag, b"webrtc") {
+            varint_encode_u32_into(CODE_WEBRTC, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 7u64 {
+        if std.bytes.eq(tag, b"quic-v1") {
+            varint_encode_u32_into(CODE_QUIC_V1, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"dnsaddr") {
+            write_len_prefixed(CODE_DNSADDR, next_arg(mut parts)?, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"ip6zone") {
+            write_len_prefixed(CODE_IP6ZONE, next_arg(mut parts)?, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 8u64 {
+        if std.bytes.eq(tag, b"certhash") {
+            let arg: [u8] = next_arg(mut parts)?
+            let raw: [u8; 80] = [0u8; 80]
+            let (_, n) = multibase_decode_buf(arg, mut raw)?
+            let _ = multihash_validate_bytes(raw[0u64..n])?
+            write_len_prefixed(CODE_CERTHASH, raw[0u64..n], mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"garlic64") {
+            let arg: [u8] = next_arg(mut parts)?
+            if arg.len() < 516u64 || arg.len() > 616u64 {
+                fail .InvalidGarlic
+            }
+            let tmp: [u8; 512] = [0u8; 512]
+            let n: u64 = base64_decode_buf(arg, 2u8, false, mut tmp) catch { _ => fail .InvalidGarlic }
+            write_len_prefixed(CODE_GARLIC64, tmp[0u64..n], mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"garlic32") {
+            let arg: [u8] = next_arg(mut parts)?
+            if arg.len() < 55u64 && arg.len() != 52u64 {
+                fail .InvalidGarlic
+            }
+            if arg.len() <= 819u64 {
+                let tmp: [u8; 512] = [0u8; 512]
+                let n: u64 = base32_decode_buf(arg, 0u8, false, mut tmp) catch { _ => fail .InvalidGarlic }
+                write_len_prefixed(CODE_GARLIC32, tmp[0u64..n], mut wire_buf)
+            } else {
+                let spill: std.bytes.Bytes = std.bytes.Bytes.with_capacity(arg.len())
+                base32_decode_into(arg, 0u8, false, mut spill) catch { _ => fail .InvalidGarlic }
+                write_len_prefixed(CODE_GARLIC32, spill.view_of(), mut wire_buf)
+            }
+            return ()
+        }
+    } else if tlen == 9u64 {
+        if std.bytes.eq(tag, b"http-path") {
+            write_percent_decoded_path(next_arg(mut parts)?, CODE_HTTP_PATH, CODE_HTTP_PATH, false, mut wire_buf)?
+            return ()
+        }
+    } else if tlen == 11u64 {
+        if std.bytes.eq(tag, b"p2p-circuit") {
+            varint_encode_u32_into(CODE_P2P_CIRCUIT, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"x-parity-ws") {
+            write_percent_decoded_path(next_arg(mut parts)?, CODE_WS, CODE_WS_WITH_PATH, true, mut wire_buf)?
+            return ()
+        }
+    } else if tlen == 12u64 {
+        if std.bytes.eq(tag, b"webtransport") {
+            varint_encode_u32_into(CODE_WEBTRANSPORT, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"p2p-stardust") {
+            varint_encode_u32_into(CODE_P2P_STARDUST, mut wire_buf)
+            return ()
+        }
+        if std.bytes.eq(tag, b"x-parity-wss") {
+            write_percent_decoded_path(next_arg(mut parts)?, CODE_WSS, CODE_WSS_WITH_PATH, true, mut wire_buf)?
+            return ()
+        }
+    } else if tlen == 13u64 {
+        if std.bytes.eq(tag, b"webrtc-direct") {
+            varint_encode_u32_into(CODE_WEBRTC_DIRECT, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 15u64 {
+        if std.bytes.eq(tag, b"p2p-webrtc-star") {
+            varint_encode_u32_into(CODE_P2P_WEBRTC_STAR, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 17u64 {
+        if std.bytes.eq(tag, b"p2p-webrtc-direct") {
+            varint_encode_u32_into(CODE_P2P_WEBRTC_DIRECT, mut wire_buf)
+            return ()
+        }
+    } else if tlen == 18u64 {
+        if std.bytes.eq(tag, b"p2p-websocket-star") {
+            varint_encode_u32_into(CODE_P2P_WEBSOCKET_STAR, mut wire_buf)
+            return ()
+        }
+    }
+
+    fail .UnknownProtocolString(std.text.from_utf8_slice(tag) ?? "")
+}
+
+/// Parses a human-readable multiaddress string `input` directly into binary wire bytes
+/// inside reusable buffer `wire_buf` (cleared first).
+/// **0 heap allocations** when `wire_buf` has sufficient capacity!
+pub fn parse_str_into(input: str, mut wire_buf: std.bytes.Bytes) fails { Error } {
+    wire_buf.clear()
+    let n: u64 = input.len()
+    if n == 0u64 {
+        return ()
+    }
+    if input.byte(0u64) != 0x2Fu8 {
+        fail .InvalidMultiaddr
+    }
+    let parts: SlashParts = SlashParts { src: input, pos: 1u64, has_more: true }
+    while parts.next() is .Some(tag) {
+        parse_one_protocol_into(tag, mut parts, mut wire_buf) catch {
+            e => {
+                wire_buf.clear()
+                fail e
+            }
+        }
+    }
+}

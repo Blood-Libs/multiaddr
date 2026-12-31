@@ -1,0 +1,563 @@
+/// Full port of all unit & integration tests from `multiaddr 0.19.1` (`tests/lib.rs`
+/// and `src/from_url.rs`), plus `/ipfs` alias, `x-parity-ws`/`x-parity-wss`, all 40
+/// protocol variants, and comprehensive malformed binary wire rejection cases.
+namespace multiaddr
+
+priv fn hex_decode_vec(hex: str) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(hex.len() / 2u64)
+    let _ = b.push_hex_decoded(hex) ?? 0u64
+    b.into_vec()
+}
+
+priv fn hex_encode_upper(src: [u8]) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(src.len() * 2u64)
+    let i: u64 = 0u64
+    while i < src.len() {
+        let v: u8 = src[i]
+        b.push_byte(std.enc.hex_digit_upper((v >> 4u8).to_u64()))
+        b.push_byte(std.enc.hex_digit_upper((v & 0x0Fu8).to_u64()))
+        i += 1u64
+    }
+    b.into_str() ?? ""
+}
+
+priv fn collect_protocols(m: Multiaddr) -> Vec<Protocol> {
+    let out: Vec<Protocol> = []
+    let it: ProtocolIter = m.iter()
+    while it.next() is .Some(p) {
+        out.push(p.to_owned())
+    }
+    out
+}
+
+priv fn assert_protocols_eq(a: Vec<Protocol>, b: Vec<Protocol>) {
+    assert a.len() == b.len()
+    let i: u64 = 0u64
+    while i < a.len() {
+        assert a[i] == b[i]
+        i += 1u64
+    }
+}
+
+priv fn assert_ma_valid(source: str, expected_hex: str, expected_protos: Vec<Protocol>) fails { Error } {
+    let parsed: Multiaddr = Multiaddr.from_str(source)?
+    assert hex_encode_upper(parsed.as_bytes()) == expected_hex
+    assert_protocols_eq(collect_protocols(parsed), expected_protos)
+    assert parsed.to_string() == source
+    let raw: Vec<u8> = hex_decode_vec(expected_hex)
+    let from_b: Multiaddr = Multiaddr.from_bytes(raw.view_of())?
+    assert from_b == parsed
+}
+
+test "multiaddr_eq_and_ord" {
+    let m1: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/udp/1234")?
+    let m2: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/1234")?
+    let m3: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/1234")?
+
+    assert m1 != m2
+    assert m2 != m1
+    assert m2 == m3
+    assert m1 == m1
+    assert std.Ord.cmp(m2, m3) == .Equal
+    assert std.Ord.cmp(m1, m2) != .Equal
+    assert std.Hash.hash(m2) == std.Hash.hash(m3)
+}
+
+test "construct_success_all_upstream_vectors" {
+    let local: Ipv4Addr = Ipv4Addr.parse("127.0.0.1")?
+    let addr6: Ipv6Addr = Ipv6Addr.parse("2001:8a0:7ac5:4201:3ac9:86ff:fe31:7095")?
+    let p_qm1: PeerId = PeerId.from_str("QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+    let p_qm2: PeerId = PeerId.from_str("QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN")?
+
+    assert_ma_valid("/ip4/1.2.3.4", "0401020304", [.Ip4(Ipv4Addr.new(1u8, 2u8, 3u8, 4u8))])?
+    assert_ma_valid("/ip4/0.0.0.0", "0400000000", [.Ip4(IPV4_UNSPECIFIED)])?
+    assert_ma_valid("/ip6/::1", "2900000000000000000000000000000001", [.Ip6(IPV6_LOCALHOST)])?
+    assert_ma_valid(
+        "/ip6/2601:9:4f81:9700:803e:ca65:66e8:c21",
+        "29260100094F819700803ECA6566E80C21",
+        [.Ip6(Ipv6Addr.parse("2601:9:4f81:9700:803e:ca65:66e8:c21")?)],
+    )?
+    assert_ma_valid(
+        "/ip6/fe80::9700:803e:ca65:66e8:c21/ip6zone/wlan0",
+        "29FE80000000009700803ECA6566E80C212A05776C616E30",
+        [.Ip6(Ipv6Addr.parse("fe80::9700:803e:ca65:66e8:c21")?), .Ip6zone("wlan0")],
+    )?
+    assert_ma_valid("/udp/0", "91020000", [.Udp(0u16)])?
+    assert_ma_valid("/tcp/0", "060000", [.Tcp(0u16)])?
+    assert_ma_valid("/sctp/0", "84010000", [.Sctp(0u16)])?
+    assert_ma_valid("/udp/1234", "910204D2", [.Udp(1234u16)])?
+    assert_ma_valid("/tcp/1234", "0604D2", [.Tcp(1234u16)])?
+    assert_ma_valid("/sctp/1234", "840104D2", [.Sctp(1234u16)])?
+    assert_ma_valid("/udp/65535", "9102FFFF", [.Udp(65535u16)])?
+    assert_ma_valid("/tcp/65535", "06FFFF", [.Tcp(65535u16)])?
+    assert_ma_valid(
+        "/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid("/udp/1234/sctp/1234", "910204D2840104D2", [.Udp(1234u16), .Sctp(1234u16)])?
+    assert_ma_valid("/udp/1234/udt", "910204D2AD02", [.Udp(1234u16), .Udt])?
+    assert_ma_valid("/udp/1234/utp", "910204D2AE02", [.Udp(1234u16), .Utp])?
+    assert_ma_valid("/tcp/1234/http", "0604D2E003", [.Tcp(1234u16), .Http])?
+    assert_ma_valid("/tcp/1234/tls/http", "0604D2C003E003", [.Tcp(1234u16), .Tls, .Http])?
+    assert_ma_valid(
+        "/tcp/1234/http/http-path/user",
+        "0604D2E003E1030475736572",
+        [.Tcp(1234u16), .Http, .HttpPath("user")],
+    )?
+    assert_ma_valid(
+        "/tcp/1234/http/http-path/api%2Fv0%2Flogin",
+        "0604D2E003E1030C6170692F76302F6C6F67696E",
+        [.Tcp(1234u16), .Http, .HttpPath("api/v0/login")],
+    )?
+    assert_ma_valid(
+        "/tcp/1234/http/http-path/a%2520space",
+        "0604D2E003E10309612532307370616365",
+        [.Tcp(1234u16), .Http, .HttpPath("a%20space")],
+    )?
+    assert_ma_valid("/tcp/1234/https", "0604D2BB03", [.Tcp(1234u16), .Https])?
+    assert_ma_valid(
+        "/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC/tcp/1234",
+        "A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B0604D2",
+        [.P2p(p_qm1.clone()), .Tcp(1234u16)],
+    )?
+    assert_ma_valid("/ip4/127.0.0.1/udp/1234", "047F000001910204D2", [.Ip4(local), .Udp(1234u16)])?
+    assert_ma_valid("/ip4/127.0.0.1/udp/0", "047F00000191020000", [.Ip4(local), .Udp(0u16)])?
+    assert_ma_valid("/ip4/127.0.0.1/tcp/1234", "047F0000010604D2", [.Ip4(local), .Tcp(1234u16)])?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "047F000001A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.Ip4(local), .P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC/tcp/1234",
+        "047F000001A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B0604D2",
+        [.Ip4(local), .P2p(p_qm1.clone()), .Tcp(1234u16)],
+    )?
+    assert_ma_valid(
+        "/ip6/2001:8a0:7ac5:4201:3ac9:86ff:fe31:7095/tcp/8000/ws/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "29200108A07AC542013AC986FFFE317095061F40DD03A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.Ip6(addr6), .Tcp(8000u16), .Ws("/"), .P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid(
+        "/p2p-webrtc-star/ip4/127.0.0.1/tcp/9090/ws/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "9302047F000001062382DD03A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.P2pWebRtcStar, .Ip4(local), .Tcp(9090u16), .Ws("/"), .P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid(
+        "/ip6/2001:8a0:7ac5:4201:3ac9:86ff:fe31:7095/tcp/8000/wss/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "29200108A07AC542013AC986FFFE317095061F40DE03A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.Ip6(addr6), .Tcp(8000u16), .Wss("/"), .P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/tcp/9090/p2p-circuit/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
+        "047F000001062382A202A503221220D52EBB89D85B02A284948203A62FF28389C57C9F42BEEC4EC20DB76A68911C0B",
+        [.Ip4(local), .Tcp(9090u16), .P2pCircuit, .P2p(p_qm1.clone())],
+    )?
+    assert_ma_valid(
+        "/onion/aaimaq4ygg2iegci:80",
+        "BC030010C0439831B48218480050",
+        [.Onion(OnionAddr.new([0u8, 16u8, 192u8, 67u8, 152u8, 49u8, 180u8, 130u8, 24u8, 72u8], 80u16))],
+    )?
+    assert_ma_valid(
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:1234",
+        "BD03ADADEC040BE047F9658668B11A504F3155001F231A37F54C4476C07FB4CC139ED7E30304D2",
+        [.Onion3(Onion3Addr.new([
+            173u8, 173u8, 236u8, 4u8, 11u8, 224u8, 71u8, 249u8, 101u8, 134u8, 104u8, 177u8,
+            26u8, 80u8, 79u8, 49u8, 85u8, 0u8, 31u8, 35u8, 26u8, 55u8, 245u8, 76u8, 68u8,
+            118u8, 192u8, 127u8, 180u8, 204u8, 19u8, 158u8, 215u8, 227u8, 3u8,
+        ], 1234u16))],
+    )?
+
+    // Full 516-char Garlic64 vector from upstream `tests/lib.rs`
+    let g64_str: str = "/garlic64/jT~IyXaoauTni6N4517EG8mrFUKpy0IlgZh-EY9csMAk82Odatmzr~YTZy8Hv7u~wvkg75EFNOyqb~nAPg-khyp2TS~ObUz8WlqYAM2VlEzJ7wJB91P-cUlKF18zSzVoJFmsrcQHZCirSbWoOknS6iNmsGRh5KVZsBEfp1Dg3gwTipTRIx7Vl5Vy~1OSKQVjYiGZS9q8RL0MF~7xFiKxZDLbPxk0AK9TzGGqm~wMTI2HS0Gm4Ycy8LYPVmLvGonIBYndg2bJC7WLuF6tVjVquiokSVDKFwq70BCUU5AU-EvdOD5KEOAM7mPfw-gJUG4tm1TtvcobrObqoRnmhXPTBTN5H7qDD12AvlwFGnfAlBXjuP4xOUAISL5SRLiulrsMSiT4GcugSI80mF6sdB0zWRgL1yyvoVWeTBn1TqjO27alr95DGTluuSqrNAxgpQzCKEWAyzrQkBfo2avGAmmz2NaHaAvYbOg0QSJz1PLjv2jdPW~ofiQmrGWM1cd~1cCqAAAA"
+    let g64_hex: str = "BE0383038D3FC8C976A86AE4E78BA378E75EC41BC9AB1542A9CB422581987E118F5CB0C024F3639D6AD9B3AFF613672F07BFBBBFC2F920EF910534ECAA6FF9C03E0FA4872A764D2FCE6D4CFC5A5A9800CD95944CC9EF0241F753FE71494A175F334B35682459ACADC4076428AB49B5A83A49D2EA2366B06461E4A559B0111FA750E0DE0C138A94D1231ED5979572FF53922905636221994BDABC44BD0C17FEF11622B16432DB3F193400AF53CC61AA9BFC0C4C8D874B41A6E18732F0B60F5662EF1A89C80589DD8366C90BB58BB85EAD56356ABA2A244950CA170ABBD01094539014F84BDD383E4A10E00CEE63DFC3E809506E2D9B54EDBDCA1BACE6EAA119E68573D30533791FBA830F5D80BE5C051A77C09415E3B8FE3139400848BE5244B8AE96BB0C4A24F819CBA0488F34985EAC741D3359180BD72CAFA1559E4C19F54EA8CEDBB6A5AFDE4319396EB92AAB340C60A50CC2284580CB3AD09017E8D9ABC60269B3D8D687680BD86CE834412273D4F2E3BF68DD3D6FE87E2426AC658CD5C77FD5C0AA000000"
+    let g64_ma: Multiaddr = Multiaddr.from_str(g64_str)?
+    assert hex_encode_upper(g64_ma.as_bytes()) == g64_hex
+    assert g64_ma.to_string() == g64_str
+    assert Multiaddr.from_bytes(hex_decode_vec(g64_hex).view_of())? == g64_ma
+
+    assert_ma_valid(
+        "/dnsaddr/sjc-1.bootstrap.libp2p.io",
+        "3819736A632D312E626F6F7473747261702E6C69627032702E696F",
+        [.Dnsaddr("sjc-1.bootstrap.libp2p.io")],
+    )?
+    assert_ma_valid(
+        "/dnsaddr/sjc-1.bootstrap.libp2p.io/tcp/1234/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
+        "3819736A632D312E626F6F7473747261702E6C69627032702E696F0604D2A50322122006B3608AA000274049EB28AD8E793A26FF6FAB281A7D3BD77CD18EB745DFAABB",
+        [.Dnsaddr("sjc-1.bootstrap.libp2p.io"), .Tcp(1234u16), .P2p(p_qm2.clone())],
+    )?
+    assert_ma_valid("/ip4/127.0.0.1/tcp/127/ws", "047F00000106007FDD03", [.Ip4(local), .Tcp(127u16), .Ws("/")])?
+    assert_ma_valid("/ip4/127.0.0.1/tcp/127/tls", "047F00000106007FC003", [.Ip4(local), .Tcp(127u16), .Tls])?
+    assert_ma_valid("/ip4/127.0.0.1/tcp/127/tls/ws", "047F00000106007FC003DD03", [.Ip4(local), .Tcp(127u16), .Tls, .Ws("/")])?
+    assert_ma_valid("/ip4/127.0.0.1/tcp/127/noise", "047F00000106007FC603", [.Ip4(local), .Tcp(127u16), .Noise])?
+    assert_ma_valid("/ip4/127.0.0.1/udp/1234/webrtc-direct", "047F000001910204D29802", [.Ip4(local), .Udp(1234u16), .WebRTCDirect])?
+
+    let ch_raw: [u8; 80] = [0u8; 80]
+    let (_, ch_n) = multibase_decode_buf("uEiDDq4_xNyDorZBH3TlGazyJdOWSwvo4PUo5YHFMrvDE8g", mut ch_raw)?
+    let ch_mh: Multihash = Multihash.from_bytes(ch_raw[0u64..ch_n])?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/udp/1234/webrtc-direct/certhash/uEiDDq4_xNyDorZBH3TlGazyJdOWSwvo4PUo5YHFMrvDE8g",
+        "047F000001910204D29802D203221220C3AB8FF13720E8AD9047DD39466B3C8974E592C2FA383D4A3960714CAEF0C4F2",
+        [.Ip4(local), .Udp(1234u16), .WebRTCDirect, .Certhash(ch_mh.clone())],
+    )?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/udp/1234/quic/webtransport",
+        "047F000001910204D2CC03D103",
+        [.Ip4(local), .Udp(1234u16), .Quic, .WebTransport],
+    )?
+    assert_ma_valid(
+        "/ip4/127.0.0.1/udp/1234/webtransport/certhash/uEiDDq4_xNyDorZBH3TlGazyJdOWSwvo4PUo5YHFMrvDE8g",
+        "047F000001910204D2D103D203221220C3AB8FF13720E8AD9047DD39466B3C8974E592C2FA383D4A3960714CAEF0C4F2",
+        [.Ip4(local), .Udp(1234u16), .WebTransport, .Certhash(ch_mh)],
+    )?
+}
+
+test "ipfs_alias_and_extra_protocols" {
+    // `/ipfs/...` parses identically to `/p2p/...` and formats canonically as `/p2p/...`
+    let m_ipfs: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/4001/ipfs/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+    let m_p2p: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/4001/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+    assert m_ipfs == m_p2p
+    assert m_ipfs.to_string() == "/ip4/127.0.0.1/tcp/4001/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC"
+
+    // Ed25519 PeerId + QUIC-v1 + SNI + Memory + Dccp + Ipcidr + WebRTC + Garlic32 + Unix + x-parity-ws/wss
+    let ed: Multiaddr = Multiaddr.from_str("/dns4/node.libp2p.io/udp/4001/quic-v1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA")?
+    assert ed.to_string() == "/dns4/node.libp2p.io/udp/4001/quic-v1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
+    assert ed.len_protocols() == 4u64
+
+    let m_extra: Multiaddr = Multiaddr.from_str("/dns/a.io/dns6/v6.io/dccp/9000/ipcidr/24/sni/tls.a.io/memory/12345678901234/webrtc/p2p-stardust/p2p-webrtc-direct/p2p-websocket-star/unix/sock0")?
+    assert m_extra.to_string() == "/dns/a.io/dns6/v6.io/dccp/9000/ipcidr/24/sni/tls.a.io/memory/12345678901234/webrtc/p2p-stardust/p2p-webrtc-direct/p2p-websocket-star/unix/sock0"
+    assert m_extra.len_protocols() == 11u64
+
+    // x-parity-ws with `%2F` collapses to `/ws` wire code `CODE_WS` (477)
+    let ws_root: Multiaddr = Multiaddr.from_str("/ip4/1.2.3.4/tcp/80/x-parity-ws/%2F")?
+    assert ws_root == Multiaddr.from_str("/ip4/1.2.3.4/tcp/80/ws")?
+    assert ws_root.to_string() == "/ip4/1.2.3.4/tcp/80/ws"
+
+    // x-parity-wss with non-root path encodes `CODE_WSS_WITH_PATH` (4780)
+    let wss_path: Multiaddr = Multiaddr.from_str("/ip4/1.2.3.4/tcp/443/x-parity-wss/%2Fapi%2Fv1")?
+    assert wss_path.to_string() == "/ip4/1.2.3.4/tcp/443/x-parity-wss/%2Fapi%2Fv1"
+
+    // Garlic32 (52 chars = 32 bytes)
+    let g32_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    g32_buf.push_str("/garlic32/")
+    let raw32: [u8; 32] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
+        17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8,
+    ]
+    base32_encode_into(raw32, [
+        97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8, 106u8, 107u8, 108u8, 109u8, 110u8, 111u8, 112u8,
+        113u8, 114u8, 115u8, 116u8, 117u8, 118u8, 119u8, 120u8, 121u8, 122u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8,
+    ], false, mut g32_buf)
+    let g32_str: str = g32_buf.to_str()?
+    let g32_ma: Multiaddr = Multiaddr.from_str(g32_str)?
+    assert g32_ma.to_string() == g32_str
+
+    // Empty multiaddr string `""` is valid empty Multiaddr, while `"/"` and trailing `"/"` fail
+    assert Multiaddr.from_str("")? == Multiaddr.empty()
+    assert Multiaddr.empty().to_string() == ""
+    assert (try Multiaddr.from_str("/")).is_err()
+    assert (try Multiaddr.from_str("ip4/127.0.0.1")).is_err()
+    assert (try Multiaddr.from_str("/ip4/127.0.0.1/")).is_err()
+}
+
+test "construct_fail_all_41_upstream_cases" {
+    let addresses: [str; 41] = [
+        "/ip4",
+        "/ip4/::1",
+        "/ip4/fdpsofodsajfdoisa",
+        "/ip6",
+        "/ip6/fe80::9700:803e:ca65:66e8:c21/ip6zone",
+        "/udp",
+        "/tcp",
+        "/sctp",
+        "/udp/65536",
+        "/tcp/65536",
+        "/onion/9imaq4ygg2iegci7:80",
+        "/onion/aaimaq4ygg2iegci7:80",
+        "/onion/timaq4ygg2iegci7:0",
+        "/onion/timaq4ygg2iegci7:-1",
+        "/onion/timaq4ygg2iegci7",
+        "/onion/timaq4ygg2iegci@:666",
+        "/onion3/9ww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:80",
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd7:80",
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:0",
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:-1",
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd",
+        "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyy@:666",
+        "/garlic64/jT~",
+        "/garlic32/566niximlxdzpanmn4qouucvua3k7neniwss47li5r6ugoertzu",
+        "/garlic32/566niximlxdzpanmn4qouucvua3k7neniwss47li5r6ugoertzu77",
+        "/garlic32/566niximlxdzpanmn4qouucvua3k7neniwss47li5r6ugoertzu:80",
+        "/garlic32/566niximlxdzpanmn4qouucvua3k7neniwss47li5r6ugoertzuq:-1",
+        "/garlic32/566niximlxdzpanmn4qouucvua3k7neniwss47li5r6ugoertzu@",
+        "/udp/1234/sctp",
+        "/udp/1234/udt/1234",
+        "/udp/1234/utp/1234",
+        "/ip4/127.0.0.1/udp/jfodsajfidosajfoidsa",
+        "/ip4/127.0.0.1/udp",
+        "/ip4/127.0.0.1/tcp/jfodsajfidosajfoidsa",
+        "/ip4/127.0.0.1/tcp",
+        "/ip4/127.0.0.1/p2p",
+        "/ip4/127.0.0.1/p2p/tcp",
+        "/p2p-circuit/50",
+        "/ip4/127.0.0.1/udp/1234/webrtc-direct/certhash",
+        "/ip4/127.0.0.1/udp/1234/webrtc-direct/certhash/b2uaraocy6yrdblb4sfptaddgimjmmp",
+        "/tcp/1234/http/http-path/a/b",
+    ]
+    let i: u64 = 0u64
+    while i < 41u64 {
+        assert (try Multiaddr.from_str(addresses[i])).is_err()
+        i += 1u64
+    }
+}
+
+test "from_bytes_malformed_wire_rejections" {
+    // Upstream `from_bytes_fail`
+    assert (try Multiaddr.from_bytes([1u8, 2u8, 3u8, 4u8])).is_err()
+    // Non-minimal protocol ID varint (4 encoded as 0x84 0x00)
+    assert (try Multiaddr.from_bytes([0x84u8, 0x00u8, 127u8, 0u8, 0u8, 1u8])).is_err()
+    // Non-minimal length varint in DNS (len 1 encoded as 0x81 0x00)
+    assert (try Multiaddr.from_bytes([53u8, 0x81u8, 0x00u8, 0x61u8])).is_err()
+    // Truncated protocol ID varint
+    assert (try Multiaddr.from_bytes([0xA5u8])).is_err()
+    // Overflow protocol ID varint (> 32 bits)
+    assert (try Multiaddr.from_bytes([0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x10u8])).is_err()
+    // Truncated fixed payloads: ip4(3B), ip6(15B), tcp(1B), memory(7B), onion(11B), onion3(36B), ipcidr(0B)
+    assert (try Multiaddr.from_bytes([4u8, 127u8, 0u8, 0u8])).is_err()
+    assert (try Multiaddr.from_bytes([41u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])).is_err()
+    assert (try Multiaddr.from_bytes([6u8, 0x04u8])).is_err()
+    assert (try Multiaddr.from_bytes([0x89u8, 0x06u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8])).is_err()
+    assert (try Multiaddr.from_bytes([0xBCu8, 0x03u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])).is_err()
+    assert (try Multiaddr.from_bytes([43u8])).is_err()
+    // Varlen exceeding remaining bytes
+    assert (try Multiaddr.from_bytes([54u8, 10u8, 0x61u8, 0x62u8])).is_err()
+    // Invalid UTF-8 in DNS4 / HTTP_PATH / WS_WITH_PATH
+    assert (try Multiaddr.from_bytes([54u8, 2u8, 0xFFu8, 0xFEu8])).is_err()
+    assert (try Multiaddr.from_bytes([0xE1u8, 0x03u8, 2u8, 0xC0u8, 0xAFu8])).is_err()
+    assert (try Multiaddr.from_bytes([0xA2u8, 0x25u8, 1u8, 0x80u8])).is_err()
+    // Invalid Multihash in Certhash (declared digest len 32, only 2 bytes)
+    assert (try Multiaddr.from_bytes([0xD2u8, 0x03u8, 4u8, 0x12u8, 0x20u8, 0xAAu8, 0xBBu8])).is_err()
+    // Invalid PeerId in P2P (wrong multihash code 0x13 = SHA2-512)
+    assert (try Multiaddr.from_bytes([0xA5u8, 0x03u8, 4u8, 0x13u8, 0x02u8, 0xAAu8, 0xBBu8])).is_err()
+    // Valid prefix + trailing garbage unknown ID
+    assert (try Multiaddr.from_bytes([4u8, 127u8, 0u8, 0u8, 1u8, 0x7Fu8])).is_err()
+}
+
+test "to_multiaddr_append_pop_and_replace" {
+    assert Multiaddr.from_ip4(IPV4_LOCALHOST) == Multiaddr.from_str("/ip4/127.0.0.1")?
+    assert Multiaddr.from_ip6(Ipv6Addr.new(0x2601u16, 0x9u16, 0x4f81u16, 0x9700u16, 0x803eu16, 0xca65u16, 0x66e8u16, 0xc21u16))
+        == Multiaddr.from_str("/ip6/2601:9:4f81:9700:803e:ca65:66e8:c21")?
+    assert Multiaddr.from_ip4(IPV4_LOCALHOST).with(.Tcp(1234u16)) == Multiaddr.from_str("/ip4/127.0.0.1/tcp/1234")?
+
+    // append & iterate
+    let a: Multiaddr = Multiaddr.from_protocol(.Ip4(Ipv4Addr.new(1u8, 2u8, 3u8, 4u8)))
+    a.push(.Tcp(80u16))
+    a.push(.Http)
+    let it: ProtocolIter = a.iter()
+    assert it.next() == .Some(.Ip4(Ipv4Addr.new(1u8, 2u8, 3u8, 4u8)))
+    assert it.next() == .Some(.Tcp(80u16))
+    assert it.next() == .Some(.Http)
+    assert it.next() == .None
+
+    // pop
+    let p_addr: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/udt/sctp/5678")?
+    assert p_addr.pop() == .Some(.Sctp(5678u16))
+    assert p_addr.pop() == .Some(.Udt)
+    assert p_addr.pop() == .Some(.Ip4(IPV4_LOCALHOST))
+    assert p_addr.pop() == .None
+    assert p_addr.is_empty()
+
+    // replace_ip4_with_ip4 / replace_ip6_with_ip4 / replace_ip4_with_ip6 / out of bounds
+    let s4: Multiaddr = Multiaddr.from_ip4(IPV4_LOCALHOST).with(.Tcp(10000u16))
+    let r1: Multiaddr = s4.replace(0u64, { p => match p {
+        .Ip4(_) | .Ip6(_) => .Some(.Ip4(Ipv4Addr.new(80u8, 81u8, 82u8, 83u8))),
+        _ => .None,
+    } }) ?? Multiaddr.empty()
+    assert r1 == Multiaddr.from_str("/ip4/80.81.82.83/tcp/10000")?
+
+    let s6: Multiaddr = Multiaddr.from_ip6(IPV6_LOCALHOST).with(.Tcp(10000u16))
+    let r2: Multiaddr = s6.replace(0u64, { p => match p {
+        .Ip4(_) | .Ip6(_) => .Some(.Ip4(Ipv4Addr.new(80u8, 81u8, 82u8, 83u8))),
+        _ => .None,
+    } }) ?? Multiaddr.empty()
+    assert r2 == Multiaddr.from_str("/ip4/80.81.82.83/tcp/10000")?
+
+    let v6_target: Ipv6Addr = Ipv6Addr.parse("2001:db8::1")?
+    let r3: Multiaddr = s4.replace(0u64, { p => match p {
+        .Ip4(_) | .Ip6(_) => .Some(.Ip6(v6_target)),
+        _ => .None,
+    } }) ?? Multiaddr.empty()
+    assert r3 == Multiaddr.from_str("/ip6/2001:db8::1/tcp/10000")?
+
+    assert s4.replace(5u64, { _ => .Some(.Http) }) == .None
+    assert s4.replace(1u64, { _ => .None }) == .None
+}
+
+test "unknown_protocol_string_exact_error" {
+    match try Multiaddr.from_str("/unknown/1.2.3.4") {
+        .Err(.UnknownProtocolString(proto)) => assert proto == "unknown",
+        _ => assert false,
+    }
+}
+
+test "protocol_stack_upstream_addresses" {
+    let m1: Multiaddr = Multiaddr.from_str("/ip6/fe80::9700:803e:ca65:66e8:c21/ip6zone/wlan0")?
+    let ps1: ProtoStackIter = m1.protocol_stack()
+    assert ps1.next() == .Some("ip6")
+    assert ps1.next() == .Some("ip6zone")
+    assert ps1.next() == .None
+
+    let m2: Multiaddr = Multiaddr.from_str("/p2p-webrtc-star/ip4/127.0.0.1/tcp/9090/ws/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+    let ps2: ProtoStackIter = m2.protocol_stack()
+    assert ps2.next() == .Some("p2p-webrtc-star")
+    assert ps2.next() == .Some("ip4")
+    assert ps2.next() == .Some("tcp")
+    assert ps2.next() == .Some("ws")
+    assert ps2.next() == .Some("p2p")
+    assert ps2.next() == .None
+
+    let m3: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/127/tls/ws")?
+    let ps3: ProtoStackIter = m3.protocol_stack()
+    assert ps3.next() == .Some("ip4")
+    assert ps3.next() == .Some("tcp")
+    assert ps3.next() == .Some("tls")
+    assert ps3.next() == .Some("ws")
+    assert ps3.next() == .None
+}
+
+test "with_p2p_and_ip_addr_upstream_suite" {
+    let p1: PeerId = PeerId.from_str("QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN")?
+    let p2: PeerId = PeerId.from_str("QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC")?
+
+    // Empty multiaddr -> pushes and returns Ok (idempotent across 3 calls)
+    let m0: Multiaddr = Multiaddr.empty()
+    let expected0: Multiaddr = Multiaddr.from_str("/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN")?
+    let k: u64 = 0u64
+    while k < 3u64 {
+        match m0.with_p2p(p1) {
+            .Ok(next) => { assert next == expected0; m0 = move next },
+            .Err(_) => assert false,
+        }
+        k += 1u64
+    }
+
+    // Non-p2p terminated -> pushes and returns Ok
+    let m1: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1")?
+    let expected1: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN")?
+    match m1.with_p2p(p1) {
+        .Ok(next) => assert next == expected1,
+        .Err(_) => assert false,
+    }
+
+    // Same peer -> Ok unchanged
+    let m2: Multiaddr = expected1.clone()
+    match m2.with_p2p(p1) {
+        .Ok(next) => assert next == expected1,
+        .Err(_) => assert false,
+    }
+
+    // Different peer -> Err with original unchanged
+    let m3: Multiaddr = expected1.clone()
+    match m3.with_p2p(p2) {
+        .Ok(_) => assert false,
+        .Err(orig) => assert orig == expected1,
+    }
+
+    // ip_addr tests
+    let v4: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/udp/4001/quic-v1")?
+    assert v4.ip_addr() == .Some(.V4(IPV4_LOCALHOST))
+    let v6: Multiaddr = Multiaddr.from_str("/ip6/2001:db8::1/tcp/443")?
+    assert v6.ip_addr() == .Some(.V6(Ipv6Addr.parse("2001:db8::1")?))
+    assert Multiaddr.from_str("/dns4/example.com/tcp/443")?.ip_addr() == .None
+    assert Multiaddr.from_str("/memory/1234")?.ip_addr() == .None
+    assert Multiaddr.empty().ip_addr() == .None
+
+    let tracked: Multiaddr = Multiaddr.from_str("/ip4/127.0.0.1/tcp/80")?
+    assert tracked.ip_addr() == .Some(.V4(IPV4_LOCALHOST))
+    let _ = tracked.pop()
+    assert tracked.ip_addr() == .Some(.V4(IPV4_LOCALHOST))
+    let _ = tracked.pop()
+    assert tracked.ip_addr() == .None
+}
+
+test "from_url_and_from_url_lossy_upstream_suite" {
+    assert from_url("ws://127.0.0.1:8000")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/8000/ws")?
+    assert from_url("wss://127.0.0.1:8000")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/8000/wss")?
+    assert from_url("ws://127.0.0.1")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/80/ws")?
+    assert from_url("http://127.0.0.1")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/80/http")?
+    assert from_url("wss://127.0.0.1")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/443/wss")?
+    assert from_url("https://127.0.0.1")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/443/https")?
+    assert from_url("ws://example.com")? == Multiaddr.from_str("/dns/example.com/tcp/80/ws")?
+    assert from_url("http://example.com")? == Multiaddr.from_str("/dns/example.com/tcp/80/http")?
+    assert from_url("wss://example.com")? == Multiaddr.from_str("/dns/example.com/tcp/443/wss")?
+    assert from_url("https://example.com")? == Multiaddr.from_str("/dns/example.com/tcp/443/https")?
+    assert from_url("wss://127.0.0.1x")? == Multiaddr.from_str("/dns/127.0.0.1x/tcp/443/wss")?
+    assert from_url("http://example.com:1000")? == Multiaddr.from_str("/dns/example.com/tcp/1000/http")?
+    assert from_url("wss://[::1]:8443")? == Multiaddr.from_str("/ip6/::1/tcp/8443/wss")?
+
+    assert (try from_url("foo://127.0.0.1")) == .Err(.UnsupportedScheme)
+
+    // Information loss checks
+    assert (try from_url("http://foo@example.com:1000/")) == .Err(.InformationLoss)
+    assert from_url_lossy("http://foo@example.com:1000/")? == Multiaddr.from_str("/dns/example.com/tcp/1000/http")?
+    assert from_url("http://@example.com:1000/")? == Multiaddr.from_str("/dns/example.com/tcp/1000/http")?
+    assert (try from_url("http://:bar@example.com:1000/")) == .Err(.InformationLoss)
+    assert (try from_url_lossy("http://:bar@example.com:1000/")).is_ok()
+    assert (try from_url("http://example.com:1000/foo")) == .Err(.InformationLoss)
+    assert (try from_url_lossy("http://example.com:1000/foo")).is_ok()
+    assert (try from_url("http://example.com:1000/#foo")) == .Err(.InformationLoss)
+    assert (try from_url_lossy("http://example.com:1000/#foo")).is_ok()
+
+    // Unix URL
+    assert from_url("unix:/foo/bar")? == Multiaddr.from_protocol(.Unix("/foo/bar"))
+
+    // WS / WSS custom path -> x-parity-ws / x-parity-wss
+    assert from_url("ws://1.2.3.4:1000/foo/bar")? == Multiaddr.from_str("/ip4/1.2.3.4/tcp/1000/x-parity-ws/%2ffoo%2fbar")?
+    assert from_url("ws://1.2.3.4:1000/")? == Multiaddr.from_str("/ip4/1.2.3.4/tcp/1000/ws")?
+    assert from_url("wss://1.2.3.4:1000/foo/bar")? == Multiaddr.from_str("/ip4/1.2.3.4/tcp/1000/x-parity-wss/%2ffoo%2fbar")?
+    assert from_url("wss://1.2.3.4:1000")? == Multiaddr.from_str("/ip4/1.2.3.4/tcp/1000/wss")?
+
+    // Uppercase scheme/host normalization + query information loss
+    assert from_url("HTTP://EXAMPLE.COM/")? == Multiaddr.from_str("/dns/example.com/tcp/80/http")?
+    assert (try from_url("ws://127.0.0.1:8080/?token=abc")) == .Err(.InformationLoss)
+    assert from_url_lossy("ws://127.0.0.1:8080/?token=abc")? == Multiaddr.from_str("/ip4/127.0.0.1/tcp/8080/ws")?
+}
+
+test "canonical_normalization_ipv6_onion_certhash_and_pop_code" {
+    // IPv6 canonical RFC 5952 & IPv4-mapped normalization on round-trip
+    assert Multiaddr.from_str("/ip6/0:0:0:0:0:FFFF:127.0.0.1/tcp/80")?.to_string() == "/ip6/::ffff:127.0.0.1/tcp/80"
+    assert Multiaddr.from_str("/ip6/2001:0DB8:0000:0000:0000:0000:0000:0001/udp/4001/quic-v1")?.to_string() == "/ip6/2001:db8::1/udp/4001/quic-v1"
+    assert Multiaddr.from_str("/ip6/0:0:0:0:0:0:0:0/tcp/0")?.to_string() == "/ip6/::/tcp/0"
+
+    // Uppercase Onion / Onion3 parses and formats canonically lowercase
+    assert Multiaddr.from_str("/onion/AAIMAQ4YGG2IEGCI:80")?.to_string() == "/onion/aaimaq4ygg2iegci:80"
+    assert Multiaddr.from_str("/onion3/VWW6YBAL4BD7SZMGNCYRUUCPGFKQAHZDDI37KTCEO3AH7NGMCOPNPYYD:1234")?.to_string()
+        == "/onion3/vww6ybal4bd7szmgncyruucpgfkqahzddi37ktceo3ah7ngmcopnpyyd:1234"
+
+    // Certhash parsed in Base16Lower (`f...`) or Base58Btc (`z...`) formats canonically as Base64Url (`u...`)
+    let ch_hex: str = "/certhash/f1220c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2"
+    let m_ch: Multiaddr = Multiaddr.from_str(ch_hex)?
+    assert m_ch.to_string() == "/certhash/uEiDDq4_xNyDorZBH3TlGazyJdOWSwvo4PUo5YHFMrvDE8g"
+
+    // from_vec, to_string_into, push_multiaddr, pop_code
+    let m1: Multiaddr = Multiaddr.from_str("/ip4/10.0.0.1/tcp/4001")?
+    let m2: Multiaddr = Multiaddr.from_str("/tls/ws")?
+    m1.push_multiaddr(m2)
+    assert m1.to_string() == "/ip4/10.0.0.1/tcp/4001/tls/ws"
+
+    let tbuf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    m1.to_string_into(mut tbuf)
+    assert (tbuf.to_str()?) == "/ip4/10.0.0.1/tcp/4001/tls/ws"
+
+    let owned_vec: Vec<u8> = m1.to_vec()
+    let m_from_vec: Multiaddr = Multiaddr.from_vec(move owned_vec)?
+    assert m_from_vec == m1
+
+    assert m1.pop_code() == .Some(CODE_WS)
+    assert m1.pop_code() == .Some(CODE_TLS)
+    assert m1.pop_code() == .Some(CODE_TCP)
+    assert m1.pop_code() == .Some(CODE_IP4)
+    assert m1.pop_code() == .None
+}
+
