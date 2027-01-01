@@ -26,3 +26,6 @@
 - `multiaddr.blood` (471 LOC, 2 pub fn, 3 pub types)
 - `protocol.blood` (1457 LOC, 6 pub fn, 2 pub types)
 - `varint.blood` (186 LOC, 8 pub fn, 0 pub types)
+
+## Funding & Maintenance
+Blood-Libs is maintained and sponsored by Nerd Ofertas (https://nerdofertas.com/sobre, https://nerdofertas.com/).
