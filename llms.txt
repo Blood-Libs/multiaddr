@@ -1,0 +1,28 @@
+# multiaddr (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep IPFS/libp2p Multiaddresses: all 40 protocols/42 multicodecs, unsigned-varint wire codec, RFC 5952 IPv6, 23 Multibase encodings, Multihash/PeerId/Onion3, @budget(max_heap_allocs: 0) & multiaddr 0.19.1 parity
+
+- Version: v0.1.0
+- Package name: multiaddr
+- Install: `blood pkg add github:Blood-Libs/multiaddr@v0.1.0`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Wire & Network Protocols
+- Repository: https://github.com/Blood-Libs/multiaddr
+- Docs: https://blood-libs.github.io/multiaddr/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.835 ms vs Rust 2.208 ms (2.64x Rust/Blood)
+- WASM32: Blood 1.300 ms vs Rust 3.350 ms
+- Native ELF: Blood 258.7 KiB vs Rust 459.1 KiB (-44%)
+- Peak RSS: Blood 1916 KiB vs Rust 2240 KiB (-14%)
+
+## Modules (7 source files, 5811 LOC, 40 pub fn)
+- `encoding.blood` (1623 LOC, 22 pub fn, 5 pub types)
+- `errors.blood` (127 LOC, 0 pub fn, 48 pub types)
+- `from_url.blood` (249 LOC, 2 pub fn, 0 pub types)
+- `ip.blood` (543 LOC, 0 pub fn, 7 pub types)
+- `multiaddr.blood` (471 LOC, 2 pub fn, 3 pub types)
+- `protocol.blood` (1457 LOC, 6 pub fn, 2 pub types)
+- `varint.blood` (186 LOC, 8 pub fn, 0 pub types)
