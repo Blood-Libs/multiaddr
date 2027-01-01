@@ -1,8 +1,18 @@
 # multiaddr
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/multiaddr@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/multiaddr/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/multiaddr/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/multiaddr@v0.1.0`
+> **Docs & Benchmarks:** [blood-libs.github.io/multiaddr/](https://blood-libs.github.io/multiaddr/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Web, HTTP & Wire Protocols
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 0.835 ms | 2.208 ms | **Blood 2.64× faster** |
+| WASM32 `Oz` gz | 27.9 KiB | 62.5 KiB | -55% |
+| Native ELF / RSS | 258.7 KiB / 1916 KiB | 459.1 KiB / 2240 KiB | -44% ELF |
+| LLVM Tests | 22/22 passed (0.73s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 A pure **Blood (`v0.0.26`)** implementation of self-describing IPFS / libp2p **Multiaddresses**, targeting exact protocol code, human-readable text, and canonical unsigned-varint binary wire parity with Rust [`multiaddr 0.19.1`](https://github.com/multiformats/rust-multiaddr).
 
